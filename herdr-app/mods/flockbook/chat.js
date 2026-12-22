@@ -25,7 +25,7 @@ const appZoom = () => { const z = Number(settings?.()?.zoom); return z > 0 ? z :
 import { openMenu, takeOpenPicture } from "./menu.js";
 import { Cards, wanted } from "./cards.js";
 import { startTop, BAR_H } from "./top.js";
-import { button, danger, emptyScreen, fill, tile } from "./ui.js";
+import { button, danger, emptyScreen, fill, tile, mono } from "./ui.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
 import { outboxView } from "./outbox.js";
@@ -486,7 +486,7 @@ export class ChatView {
     // One line a call: a row is CALL_H tall (estimate.js counts it so), and clips whatever does not fit.
     return box.child(opened(t).gap(0).children(calls.map((k) => h_flex().h(CALL_H).overflow_hidden().gap(8).items_center().text_size(12)
       .child(div().flex_none().font_weight(500).text_color(t.foreground).child(oneLine(k.name) || "tool"))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family("Menlo").text_color(t.muted).child(oneLine(k.summary)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_family(mono()).text_color(t.muted).child(oneLine(k.summary)))
       .child(k.error ? div().flex_none().text_color(danger(t)).child("failed")
         : k.done ? svg(icon("check")).size(12).flex_none().text_color(t.dim)
         : svg(icon("spinner")).size(11).flex_none().text_color(t.working).spin(SPIN_MS)))))
@@ -616,7 +616,7 @@ export class ChatView {
       .child(tile(t, install ? "tool" : "message", { size: 44 }))
       .child(div().max_w(460).text_size(15).font_semibold().text_center().text_color(t.foreground).child(say))
       .when(install, (el) => el.child(div().id("problem-command").max_w(620).px(12).py(8).rounded(10).bg(t.raised)
-        .border(1).border_color(t.border).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(command)))
+        .border(1).border_color(t.border).text_size(11.5).font_family(mono()).text_color(t.foreground).child(command)))
       .when(actions.length > 0, (el) => el.child(h_flex().gap(8).items_center().children(actions)))
       .when(Boolean(err.message), (el) => el.child(div().id("problem-details").max_w(520).text_size(12).text_center().text_color(t.muted).child(err.message)));
   }

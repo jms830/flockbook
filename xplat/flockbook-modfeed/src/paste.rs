@@ -42,7 +42,8 @@ pub fn clipboard() -> Clip {
         };
         wl.or_else(|| run("xclip", &["-selection", "clipboard", "-t", t.unwrap_or("TARGETS"), "-o"]))
     });
-    // TODO(windows): CF_HDROP files and CF_DIB / PNG images. Until then, nothing (the box pastes the text).
+    #[cfg(windows)]
+    return windows_clip();
     #[allow(unreachable_code)]
     Clip::Nothing
 }
@@ -75,8 +76,35 @@ function run(argv) {
 /// macOS: the general pasteboard, or the named one (tests use a private pasteboard).
 #[cfg(target_os = "macos")]
 pub fn mac_clip(pasteboard: Option<&str>) -> Clip {
-    let Some(out) = run("osascript", &["-l", "JavaScript", "-e", MAC_SCRIPT, pasteboard.unwrap_or("")]) else { return Clip::Nothing };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out) else { return Clip::Nothing };
+    run("osascript", &["-l", "JavaScript", "-e", MAC_SCRIPT, pasteboard.unwrap_or("")]).map_or(Clip::Nothing, |out| json_clip(&out))
+}
+
+/// Windows: the same order and the same JSON as the macOS script, from Windows PowerShell's clipboard (it runs in the
+/// single-threaded apartment the clipboard needs).
+#[cfg(windows)]
+const WINDOWS_SCRIPT: &str = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$c = [Windows.Forms.Clipboard]
+if ($c::ContainsFileDropList()) { ConvertTo-Json -Compress @{ files = @($c::GetFileDropList()) } }
+elseif ($c::ContainsText()) { '{}' }
+elseif ($c::ContainsImage()) {
+  $m = New-Object IO.MemoryStream
+  $c::GetImage().Save($m, [Drawing.Imaging.ImageFormat]::Png)
+  '{"png":"' + [Convert]::ToBase64String($m.ToArray()) + '"}'
+} else { '{}' }"#;
+
+#[cfg(windows)]
+fn windows_clip() -> Clip {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-STA", "-Command", WINDOWS_SCRIPT]).creation_flags(CREATE_NO_WINDOW).output();
+    out.map_or(Clip::Nothing, |o| json_clip(&o.stdout))
+}
+
+/// What the macOS and Windows scripts print: {"files":[...]}, {"png":"<base64>"} or {}.
+#[cfg(any(target_os = "macos", windows))]
+fn json_clip(out: &[u8]) -> Clip {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(out) else { return Clip::Nothing };
     if let Some(files) = v["files"].as_array() {
         let files: Vec<String> = files.iter().filter_map(|f| f.as_str()).filter(|f| !f.is_empty()).map(String::from).collect();
         if !files.is_empty() {

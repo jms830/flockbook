@@ -12,7 +12,7 @@ import { setting, setSetting, loadConfig, configBad, configPath, updateShown, di
 import { icon, settingsClosed } from "./state.js";
 import { pollQuota, quotaAbout } from "./quota.js";
 import { pollPhone, phoneTick, PHONE_TICK_MS, phoneOn, phoneBlocked, phoneChoose, phoneUser, phoneBody, setPhoneOption } from "./phone.js";
-import { button, fill, segment, segments } from "./ui.js";
+import { button, fill, segment, segments, mono } from "./ui.js";
 
 const PHONE = { title: "Phone page", about: "Read your agents on your phone, through Tailscale." };
 
@@ -98,7 +98,7 @@ export function updateLine(t, owner, full = false) {
   const copy = (cx) => { cx.write_to_clipboard?.(u.command); owner.copied = u.latest; cx.notify?.(); };
   return v_flex().id("update-line").w_full().px(12).py(10).gap(8).rounded(10).bg(t.raised).border(1).border_color(t.border)
     .child(div().text_size(12.5).font_weight(500).text_color(t.foreground).child(`Flockbook ${u.latest} is out`))
-    .when(full, (el) => el.child(div().id("update-command").text_size(11.5).font_family("Menlo").text_color(t.muted).child(u.command)))
+    .when(full, (el) => el.child(div().id("update-command").text_size(11.5).font_family(mono()).text_color(t.muted).child(u.command)))
     .child(h_flex().gap(6).items_center()
       .child(small("update-copy", owner.copied === u.latest ? "Copied" : "Copy install command", copy))
       .child(small("update-dismiss", "Not now", (cx) => cx.spawn(async (cx) => { await dismissUpdate(); cx.notify(); }))));
@@ -251,7 +251,7 @@ export class SettingsView {
         .focus((x) => x.border(1).border_color(t.accent))
         .on_click((_e, cx) => this.pickModel(name, cx))
         .on_key_down((e, cx) => { if (picks(e)) { cx.stop_propagation?.(); this.pickModel(name, cx); } })
-        .child(div().flex_none().text_size(12).font_family("Menlo").text_color(t.foreground).child(name || "Default"))
+        .child(div().flex_none().text_size(12).font_family(mono()).text_color(t.foreground).child(name || "Default"))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(text));
       const field = h_flex().id("set-summary_model-field").w(360).h(30).flex_none().px(10).items_center().rounded(8)
         .bg(t.background).border(1).border_color(t.border).text_size(12).child(this.modelInput());

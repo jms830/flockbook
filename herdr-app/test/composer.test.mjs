@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { fake, log, reset } from "./stub/herdr.mjs";
+import { setPickFiles, fake, log, reset } from "./stub/herdr.mjs";
 import { textOf, byId } from "./stub/ui.mjs";
 import { fakeCx } from "./fake-cx.mjs";
 import { agent, space } from "./fixtures.mjs";
@@ -127,25 +127,32 @@ test("the chat shows the composer, and a drop on it attaches files", async () =>
   assert.match(textOf(byId(el, "file-0")), /shot\.png/);
 });
 
-test("the + file dialog (osascript) shows on macOS only; drop still attaches on Linux", async () => {
+test("the + menu offers the file dialog on macOS, or anywhere Herdr has a file picker; drop still attaches on Linux", async () => {
   fake.exec = (cmd, args) => args[0] === "feed"
     ? jl(header("feed"), { type: "log", agent: "claude", path: "/l.jsonl", start: 0, size: 1, cursor: "c" }, { type: "splice", at: 0, count: 1 }, { type: "row", id: "u1", k: "user", text: "hi" }, end)
     : jl(header(args[0]), end);
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
-  assert.ok(byId(v.render(cx), "attach"));
+  const rows = () => { let el = v.render(cx); if (!byId(el, "plus-menu")) { byId(el, "attach")._h.on_click(null, cx); el = v.render(cx); } return el; };
+  assert.ok(byId(rows(), "plus-files"));
   const was = fake.window.platform;
   fake.window.platform = "linux";
   try {
-    let el = v.render(cx);
-    assert.ok(!byId(el, "attach"));
+    let el = rows();
+    assert.ok(!byId(el, "plus-files"));
     el._h.on_drop({ paths: ["/tmp/shot.png"] }, cx);
     assert.match(textOf(byId(v.render(cx), "file-0")), /shot\.png/);
-  } finally { fake.window.platform = was; }
+    // Herdr's own picker, with Windows paths: the chip shows the file's name only.
+    setPickFiles(async () => ["C:\\Users\\me\\my notes.md"]);
+    byId(rows(), "plus-files")._h.on_click(null, cx); await cx.settle();
+    el = v.render(cx);
+    assert.ok(!byId(el, "plus-menu"), "a pick closes the menu");
+    assert.match(textOf(byId(el, "file-1")), /^my notes\.md/);
+  } finally { fake.window.platform = was; setPickFiles(undefined); }
 });
 
 // The + button: a press opens the file dialog (osascript, brought to the front) and attaches what was picked.
 // It once called a number (the slash list's `pick` hid the method) and did nothing (#60, #61).
-test("+ opens the file dialog in front and attaches the picked files", async () => {
+test("+ then Files opens the file dialog in front and attaches the picked files", async () => {
   const asked = [];
   fake.exec = (cmd, args) => {
     if (cmd === "osascript") { asked.push(args); return { code: 0, stdout: "/tmp/a.png\n/tmp/my notes.md\n", stderr: "" }; }
@@ -155,6 +162,8 @@ test("+ opens the file dialog in front and attaches the picked files", async () 
   };
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
   byId(v.render(cx), "attach")._h.on_click(null, cx);
+  assert.equal(asked.length, 0, "the menu alone opens no dialog");
+  byId(v.render(cx), "plus-files")._h.on_click(null, cx);
   await cx.settle();
   assert.equal(asked.length, 1, "the dialog opened once");
   assert.equal(asked[0][1], "activate", "the dialog is brought to the front first");

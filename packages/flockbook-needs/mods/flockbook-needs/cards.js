@@ -7,7 +7,7 @@ import { v_flex, h_flex, Textarea, TextareaState } from "gpui-base";
 import { shared, setShared, agents } from "herdr";
 import { icon, openTerminal, KEY_TERM } from "./state.js";
 import * as sidecar from "./sidecar.js";
-import { alpha, chosen, well, button as uiButton, keycap, keyHints, on as onColor, tile } from "./ui.js";
+import { alpha, chosen, well, button as uiButton, keycap, keyHints, on as onColor, tile, mono } from "./ui.js";
 
 export const CARD_MS = 1500;
 const KEY_FULL = "flockbook.card.full"; // { address, card }: that full card
@@ -263,7 +263,7 @@ export class Cards {
     if (c.kind === "approval") {
       box.child(h_flex().child(head(c.command ? "terminal" : "shield", c.title || (c.tool ? `${c.tool} wants to run` : "Approval needed"))));
       if (c.command) box.child(div().id(`${id}-command`).max_h(140).overflow_y_scrollbar().px(12).py(10).rounded(10).bg(well(t)).border(1).border_color(t.border)
-        .text_size(12.5).font_family("Menlo").text_color(t.foreground).child(c.command));
+        .text_size(12.5).font_family(mono()).text_color(t.foreground).child(c.command));
       // Answered and still drawn (the agent has not moved on, or hc still holds the key): no second answer.
       const off = e.sending || c.answered === true;
       box.child(h_flex().gap(8).items_center()

@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { colWidths, markdownHeight } from "./estimate.js";
 import { splitBlocks, tableCells } from "./blocks.js";
+import { mono } from "./ui.js";
 
 export { splitBlocks, tableCells };
 
@@ -130,7 +131,7 @@ function codeBox(key, b, t, k, marks) {
   const src = marks && b.start != null ? [] : null;
   const md = codeMarkdown(b.text, src, b.start ?? 0);
   return v_flex().w_full().my(6).px(14).py(10).rounded(12).bg(t.raised).border(1).border_color(t.border)
-    .font_family("Menlo").text_size(13 * k).text_color(t.foreground)
+    .font_family(mono()).text_size(13 * k).text_color(t.foreground)
     .child(marked(TextView.markdown(key, md).selectable(true), src, marks));
 }
 

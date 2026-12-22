@@ -3,6 +3,7 @@
 import { notify, agents, panes, focused, shared, setShared, run, spaces, openOverlay, closeOverlay, appHome, readTextFile, layout, window, props } from "herdr";
 import { loadConfig, updateSeen, setting } from "./config.js";
 import { MOD as MOD_NAME } from "./modname.js";
+import { chooseChatView } from "./chatview.js";
 
 export const KEY_AGENT = "flockbook.agent";
 // The screen in the stack, as this mod last selected it.
@@ -299,7 +300,7 @@ export const KEY_TERM = "flockbook.terminal";   // the open terminal window's ov
 // ctrl-` and the Terminal button: open the agent's terminal window, or close it when it is open.
 export function openTerminal(a) {
   // On its own (a gallery mod) there is no terminal bar in this mod: the agent's own pane, in its own tab.
-  if (MOD_NAME !== "flockbook") { if (a?.address) run("agent.focus", { terminal: a.address }); return; }
+  if (MOD_NAME !== "flockbook") { if (a?.address) { chooseChatView(activeTab(), false); run("agent.focus", { terminal: a.address }); } return; }
   const open = shared(KEY_TERM);
   if (open) { setShared(KEY_TERM, null); closeOverlay(open); return; }
   if (!a) return;

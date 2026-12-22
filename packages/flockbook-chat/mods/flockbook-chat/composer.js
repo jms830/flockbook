@@ -2,6 +2,7 @@
 // box to reply in. Enter sends through the sidecar's `send`; "+" or a drop attaches files.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, TextareaState } from "gpui-base";
+import * as herdr from "herdr";
 import { theme, panes, home, appHome, exec, window } from "herdr";
 import { agentName, icon, SPIN_MS } from "./state.js";
 import * as sidecar from "./sidecar.js";
@@ -40,12 +41,16 @@ export function tagsFor(agent, status) {
   return out.filter((t) => t.text && !seen.has(t.text) && seen.add(t.text));
 }
 
-// The "+" button opens the macOS file dialog through osascript (a mod has no file picker of its own), so it
-// shows on macOS only. Elsewhere, drop files on the chat or paste an image.
-export const canPick = () => (window()?.platform ?? "macos") === "macos";
+// Attach files: Herdr's own file picker (pickFiles; the picked files are on this computer). A Herdr without it has the
+// macOS file dialog through osascript, and nothing on other systems: drop files on the chat there.
+export const canPick = () => typeof herdr.pickFiles === "function" || (window()?.platform ?? "macos") === "macos";
 
-// The macOS file dialog, through osascript. exec stops after 30 s.
+// The file dialog's files. The osascript one: exec stops after 30 s.
 export async function chooseFiles() {
+  if (typeof herdr.pickFiles === "function") {
+    try { return { files: (await herdr.pickFiles({ prompt: "Attach files", multiple: true })) ?? [], error: null }; }
+    catch { return { files: [], error: "The file dialog did not open. Drop the files on the chat instead." }; }
+  }
   // osascript runs in the background: without "activate" the dialog can open behind the Herdr window (#61).
   const script = ["activate", 'set l to choose file with prompt "Attach files" with multiple selections allowed',
     'set o to ""', "repeat with f in l", "set o to o & POSIX path of f & linefeed", "end repeat", "return o"];
@@ -58,7 +63,7 @@ export async function chooseFiles() {
   }
 }
 
-const base = (p) => p.split("/").pop();
+const base = (p) => p.split(/[\\/]/).pop();
 
 // A path as the agent reads it: in single quotes when it has a space or a shell character.
 export function quoted(path) {
@@ -486,6 +491,29 @@ export class Composer {
     cx.notify();
   }
 
+  // The + menu's rows. Each closes the menu first.
+  plusItems() {
+    return [
+      canPick() && { id: "files", icon: "doc", text: "Files and photos", act: (cx) => cx.spawn((cx) => this.pickFiles(cx)) },
+      { id: "paste", icon: "image", text: "Paste image or copied files", act: (cx) => cx.spawn(async (cx) => {
+        const n = this.files.length;
+        await this.paste(cx, null);
+        if (this.files.length === n && !this.note) { this.note = { text: "The clipboard has no image or copied files.", bad: false }; cx.notify(); }
+      }) },
+      // It types "/", so only into an empty box.
+      !this.input.value().trim() && { id: "slash", icon: "tool", text: "Commands and skills", hint: "/", act: () => { this.setText("/"); this.empty = false; this.input.focus?.(); } },
+    ].filter(Boolean);
+  }
+
+  plusMenu(t) {
+    return v_flex().id("plus-menu").w_full().max_w(800).p(5).rounded(13).bg(t.raised).border(1).border_color(t.border).shadow_sm()
+      .children(this.plusItems().map((m) => h_flex().id(`plus-${m.id}`).w_full().h(ROW_PX).px(10).gap(10).items_center().rounded(8)
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.plus = false; this.note = null; m.act(cx); cx.notify(); })
+        .child(svg(icon(m.icon)).size(14).flex_none().text_color(t.muted))
+        .child(div().flex_1().text_size(13).text_color(t.foreground).child(m.text))
+        .when(Boolean(m.hint), (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(m.hint)))));
+  }
+
   async submit(cx) {
     const a = this.address, b = this;
     if (this.sending || !a) return;
@@ -576,6 +604,7 @@ export class Composer {
       .when(Boolean(s), (el) => el.child(v_flex().id("slash").w_full().max_w(800).p(5).gap(0).rounded(13).bg(t.raised)
         .border(1).border_color(t.border).shadow_sm().on_scroll_wheel((e, cx) => this.slashWheel(e, cx))
         .children(shown.map(row)).when(Boolean(more), (l) => l.child(more))))
+      .when(Boolean(this.plus) && !s, (el) => el.child(this.plusMenu(t)))
       .child(v_flex().id("box").w_full().max_w(800).rounded(18).bg(t.raised).border(1).border_color(t.border).shadow_sm().px(12).pt(12).pb(10).gap(8)
         .when(this.files.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.files.map(fileChip))))
         .child(div().id("slash-keys").w_full()
@@ -589,9 +618,10 @@ export class Composer {
           .on_action(SLASH.close, (_e, cx) => this.slashKey("close", cx))
           .child(Textarea.new(b.input).w_full()))
         .child(h_flex().gap(8).items_center()
-          .when(canPick(), (el) => el.child(div().id("attach").size(28).flex_none().flex().items_center().justify_center().rounded(14).text_color(t.muted)
+          .child(div().id("attach").tooltip("Attach and commands").size(28).flex_none().flex().items_center().justify_center().rounded(14)
+            .text_color(this.plus ? t.foreground : t.muted).when(Boolean(this.plus), (el) => el.bg(fill(t, 2)))
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => cx.spawn((cx) => this.pickFiles(cx))).child(svg(icon("plus")).size(15))))
+            .on_click((_e, cx) => { this.plus = !this.plus; cx.notify(); }).child(svg(icon("plus")).size(15)))
           .child(div().flex_1())
           // The tag row names the branch; without that row it is here.
           .when(Boolean(branch) && setting("status_row") === "hide", (el) => el.child(h_flex().gap(4).items_center().text_size(12).text_color(t.muted)

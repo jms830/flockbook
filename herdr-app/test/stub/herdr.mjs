@@ -31,6 +31,9 @@ export const readTextFile = async (p) => (fake.readText ? fake.readText(p) : nul
 // Records each write; fake.writeText may reject it (a stale snapshot) or keep it for readText.
 export const writeTextFile = async (p, text, expected) => { log.writes.push([p, text, expected]); return fake.writeText ? fake.writeText(p, text, expected) : null; };
 export const pickFolder = async () => null;
+// Herdr's file picker; undefined, as in a Herdr without it, until a test sets one.
+export let pickFiles;
+export const setPickFiles = (f) => { pickFiles = f; };
 export const playSound = () => null;
 // A window with a `key` opens where that key's window was (Herdr remembers it, and a same-key open replaces the open
 // one in its place): log.shown has where each one really is.

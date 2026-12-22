@@ -192,6 +192,47 @@ test("Flockbook Chat: built once with no overlay (herdr-app check), it opens not
   assert.equal(log.run.filter(([n]) => n === "tab.new").length, 0);
 });
 
+// A layout with the chat and the tab's terminals in one stack.
+const chatStack = (active) => ({ type: "column", children: [{ id: "chat-view", type: "stack", active, children: [
+  { id: "chat-view-chat", type: "block", content: { mod: "flockbook-chat", props: { view: "panel" } } },
+  { id: "main", type: "block", content: { tab: "active" } }] }] });
+
+test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent shows its terminals", async () => {
+  const { default: Main, plainTitle, shortFolder } = await import(`${CHAT}main.js`);
+  fake.exec = null;
+  fake.agents = [agent("a1", "idle", { tab: "tb1" }), agent("a2", "idle", { tab: "tb2" })];
+  const go = (id) => { fake.spaces = [space("sp1", { tabs: ["tb1", "tb2", "tb3"].map((t) => ({ id: t, name: t, active: t === id })) })]; };
+  const selects = () => log.run.filter(([n]) => n === "layout.select").map(([, a]) => a.child);
+  const shows = (child) => { fake.layout = chatStack(child); };
+  go("tb1"); shows("main");
+  fake.props = { view: "panel" };
+  const cx = fakeCx(); const m = new Main(); m.init({}, cx);
+  m.follow(cx);
+  assert.deepEqual(selects(), [], "a tab opens on its terminals");
+  // The palette's entry, a key or the header's button: the launcher switches the shown tab and closes itself.
+  const open = () => { fake.props = { overlay: "launcher" }; new Main().init({}, fakeCx()); fake.props = { view: "panel" }; };
+  open();
+  assert.deepEqual(selects(), ["chat-view-chat"]);
+  shows("chat-view-chat"); m.follow(cx);
+  assert.match(textOf(byId(m.render(cx), "chat-switch")), /Chat Terminal/);
+  go("tb2"); m.follow(cx);
+  assert.equal(selects().at(-1), "main", "another tab was left on its terminals");
+  shows("main"); go("tb1"); m.follow(cx);
+  assert.equal(selects().at(-1), "chat-view-chat", "back on the first tab: its chat");
+  shows("chat-view-chat"); go("tb3"); m.follow(cx);
+  assert.equal(selects().at(-1), "main", "no agent there");
+  // The switch, and the palette, bring the terminal back.
+  go("tb1"); byId(m.render(cx), "chat-to-terminal")._h.on_click(null, cx);
+  assert.equal(selects().at(-1), "main");
+  assert.deepEqual(log.run.at(-1), ["agent.focus", { terminal: "a1" }]);
+  shows("main"); fake.props = { overlay: "launcher" }; new Main().init({}, fakeCx());
+  assert.equal(selects().at(-1), "chat-view-chat");
+  assert.equal(log.run.filter(([n]) => n === "tab.new").length, 0);
+  assert.equal(plainTitle({ title: "π \u280b \u{f0d20} PARA: Chart areas" }), "PARA: Chart areas");
+  assert.equal(plainTitle({ title: "t4n" }), "");
+  assert.equal(shortFolder("/home/me/ark/hq"), "~/ark/hq");
+});
+
 test("Flockbook Chat: the tab reads its own agent (not the shown tab's), with no top bar", async () => {
   const jl = (...l) => ({ code: 0, stdout: l.map((x) => JSON.stringify(x)).join("\n") + "\n", stderr: "" });
   fake.exec = (_c, args) => args[0] === "feed"

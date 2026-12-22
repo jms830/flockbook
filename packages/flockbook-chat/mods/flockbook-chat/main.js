@@ -1,22 +1,41 @@
 // Flockbook Chat, on its own: an agent's conversation read as a chat (Markdown, code, tables, pictures, tool
-// calls folded), with a reply box and the agent's approval cards, in a tab beside the agent's terminal. The
-// palette's "Flockbook: Chat" (mod.open) opens this mod as a tiny popup; that copy opens a chat tab for the agent of
-// the tab you are on (that agent's chat tab when there is one; with no agent there, a tab to pick one) and closes
-// itself. The tab is this mod again with props.view "chat". The other files are copies from the Flockbook mod
+// calls folded), with a reply box and the agent's approval cards. The other files are copies from the Flockbook mod
 // (scripts/mod-packages.mjs); change them there.
-import { View, div } from "gpui-kit";
-import { props, closeOverlay, run, spaces, panes, agents, focused } from "herdr";
+// Two ways to show it:
+//  - A layout with the "chat-view" stack (chatview.js): props.view "panel" is the chat in the place of the tab's
+//    terminals, for the shown tab's agent, with a Chat | Terminal switch in its header. The palette's "Flockbook: Chat"
+//    (mod.open, also from a key or a button of the layout) switches the shown tab. A mod's own command would not do:
+//    Herdr gives those to a copy on screen only, and the chat is not while the terminals are.
+//  - Any other layout: a tab beside the agent's terminal. The palette's "Flockbook: Chat" (mod.open) opens this mod as
+//    a tiny popup; that copy opens a chat tab for the agent of the tab you are on (that agent's chat tab when there is
+//    one; with no agent there, a tab to pick one) and closes itself. The tab is this mod again with props.view "chat".
+import { View, div, svg, image } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { props, closeOverlay, run, spaces, panes, agents, focused, home, theme, setShared } from "herdr";
 import { ChatView } from "./chat.js";
 import { MenuView } from "./menu.js";
 import { ViewerView } from "./viewer.js";
-import { agentName } from "./state.js";
+import { agentName, currentAgent, KEY_AGENT, tabAgents } from "./state.js";
+import { chatShown, chatStack, chooseChatView, prefersChat, showChatView } from "./chatview.js";
+import { fill, statusMark } from "./ui.js";
 import { loadConfig } from "./config.js";
 
 const NAME = "flockbook-chat";
+const FOLLOW_MS = 100;   // how soon the stack shows the view of a tab you went to
 const activeSpace = () => spaces().find((s) => s.active) ?? null;
 const activeTab = () => activeSpace()?.tabs?.find((t) => t.active) ?? null;
 const chatTabs = (space) => (space?.tabs ?? []).filter((t) => panes().some((p) => p.tab === t.id && p.mod === NAME));
 export const tabName = (a) => (a ? `Chat · ${agentName(a)}` : "Chat");
+const hasAgent = (tab) => Boolean(tab && tabAgents(tab.id).length);
+
+// A program's own title without its status marks: "π ⠙ <icon> PARA: Chart areas" is "PARA: Chart areas".
+export function plainTitle(p) {
+  const s = String(p?.title ?? "");
+  if (!s || s === p.terminal || /^t[0-9a-z]+$/.test(s)) return "";
+  return s.replace(/^π\s+\S\s+/u, "").replace(/\p{Co}/gu, "").trim();
+}
+// A folder as a person reads it, also one on another machine.
+export const shortFolder = (cwd) => (!cwd ? "" : cwd === home() ? "~" : cwd.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~"));
 
 // The agent of the tab you are on: the focused one, else its first.
 export function agentHere() {
@@ -31,6 +50,7 @@ export function agentHere() {
 // tab already, or with no agent here and a chat tab to pick in, that tab.
 export function openChat() {
   const space = activeSpace(), here = activeTab();
+  if (chatStack() && hasAgent(here)) { chooseChatView(here, !prefersChat(here)); return; }
   if (here && chatTabs(space).some((t) => t.id === here.id)) return;
   const a = agentHere();
   const name = tabName(a);
@@ -56,6 +76,13 @@ export default class FlockbookChat extends View {
       this.view = new ChatView(cx, { onScreen });
       return;
     }
+    if (p.view === "panel") {
+      cx?.spawn?.(async (cx) => { await loadConfig(); cx.notify?.(); });
+      this.panel = true;
+      this.view = new ChatView(cx, { onScreen: chatShown });
+      cx?.timer?.every?.(FOLLOW_MS, (cx) => this.follow(cx));
+      return;
+    }
     this.view = null;
     // The launcher: only when Herdr opened it as an overlay (not when `herdr-app check` builds it once).
     if (p.overlay != null) {
@@ -64,9 +91,46 @@ export default class FlockbookChat extends View {
     }
   }
 
+  // The stack is one for all tabs: a tab you go to gets the view it was left in, and one with no agent its terminals.
+  follow(cx) {
+    const tab = activeTab(), chat = hasAgent(tab) && prefersChat(tab);
+    showChatView(chat);
+    const on = chat ? tab.id : null;
+    if (on === this.on) return;
+    this.on = on;
+    // The keys go to what is on screen, not to the terminal behind it.
+    if (chat) cx.timer.after(FOLLOW_MS, () => { if (this.on === on) this.view.takeKeys(); });
+    cx.notify();
+  }
+
+  toTerminal() {
+    const a = currentAgent();
+    setShared(KEY_AGENT, null);
+    chooseChatView(activeTab(), false);
+    if (a) run("agent.focus", { terminal: a.address });
+  }
+
+  header(t) {
+    const a = currentAgent(), p = a && panes().find((x) => x.terminal === a.address), pic = (p ?? a)?.program;
+    const name = p?.name || plainTitle(p) || agentName(a);
+    const where = [shortFolder(p?.cwd), p?.branch].filter(Boolean).join(" · ");
+    return h_flex().id("chat-head").flex_none().w_full().h(32).px(14).gap(8).items_center().text_size(12.5).bg(t.background)
+      .when(Boolean(pic?.icon), (el) => el.child(pic.tint ? svg(pic.icon).size(14).flex_none().text_color(t.foreground) : image(pic.icon).w(14).h(14).flex_none()))
+      .child(div().flex_none().max_w(420).truncate().font_medium().text_color(t.foreground).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(where))
+      .when(Boolean(a?.status) && a.status !== "idle", (el) => el.child(statusMark(a.status, t, 13)))
+      .child(h_flex().id("chat-switch").flex_none().h(22).p(2).gap(2).items_center().rounded(7).bg(fill(t, 1)).text_size(11.5)
+        .child(h_flex().h(18).px(8).items_center().rounded(5).bg(fill(t, 3)).font_medium().text_color(t.foreground).child("Chat"))
+        .child(h_flex().id("chat-to-terminal").h(18).px(8).items_center().rounded(5).text_color(t.muted).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground)).on_click(() => this.toTerminal()).child("Terminal")));
+  }
+
   async close(cx) { await this.view?.close?.(cx); }
 
   render(cx) {
-    return this.view ? this.view.render(cx) : div();
+    if (!this.view) return div();
+    if (!this.panel) return this.view.render(cx);
+    const t = theme();
+    return v_flex().size_full().bg(t.background).child(this.header(t)).child(div().flex_1().min_h(0).w_full().child(this.view.render(cx)));
   }
 }

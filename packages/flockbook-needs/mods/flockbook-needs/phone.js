@@ -8,6 +8,7 @@ import { shared, setShared, appHome } from "herdr";
 import { setSetting, configBad, KEY_CONFIG } from "./config.js";
 import { icon } from "./state.js";
 import * as sidecar from "./sidecar.js";
+import { mono as monoFont } from "./ui.js";
 
 export const KEY_PHONE = "flockbook.phone";   // { line, error, at }: the helper's last phone line, and an error
 const GUIDE = "https://github.com/minchenlee/flockbook/blob/main/xplat/flockbook-modfeed/SERVE.md";
@@ -96,7 +97,7 @@ export function phoneBody(t, owner, { seg, small, heading }) {
   const running = l?.service?.state === "running";
   const user = l?.user ?? ts?.login ?? "";
   const [said, bad] = stateText(p);
-  const mono = (id, text) => div().id(id).text_size(11.5).font_family("Menlo").text_color(t.foreground).child(text);
+  const mono = (id, text) => div().id(id).text_size(11.5).font_family(monoFont()).text_color(t.foreground).child(text);
   const copy = (id, text, label = "Copy") => small(id, owner.copied === text ? "Copied" : label, (cx) => {
     cx.write_to_clipboard?.(text); owner.copied = text; cx.notify?.();
   });

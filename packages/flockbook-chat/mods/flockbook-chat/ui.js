@@ -3,6 +3,7 @@
 // same button as on History. Colours come from the person's theme; the tints below are made from it.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { settings, window } from "herdr";
 import { icon, SPIN_MS } from "./state.js";
 
 const rgb = (c) => { const m = /^#([0-9a-f]{6})$/i.exec(String(c ?? "")); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
@@ -15,6 +16,9 @@ const INK = "#1d1d1f";
 export const on = (fill, t) => (!rgb(fill) ? t.background : contrast(fill, "#ffffff") >= 3 ? "#ffffff" : INK);
 // Fills by strength, over whatever is behind: 1 a quiet row, 2 a chip or a plain button, 3 a pressed or empty one.
 export const fill = (t, n = 2) => (rgb(t.foreground) ? alpha(t.foreground, [0, 0.04, 0.075, 0.12][n]) : t.raised);
+// The code font. Menlo comes with macOS only (another system draws a proportional font for it): elsewhere the person's
+// terminal font, else the one Herdr ships.
+export const mono = () => ((window()?.platform ?? "macos") === "macos" ? "Menlo" : settings()?.font_family || "JetBrains Mono");
 // A chosen option's background: a breath of the accent.
 export const chosen = (t) => (rgb(t.accent) ? alpha(t.accent, 0.12) : t.selected);
 const dark = (t) => rgb(t.background) && luminance(t.background) < 0.2;
