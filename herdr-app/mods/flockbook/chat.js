@@ -360,8 +360,9 @@ export class ChatView {
   // One `feed` for the shown agent. Notifies only when rows or the error changed.
   async poll(cx) {
     const f = this.feed();
-    if (!f || this.busy) return;
-    this.busy = true; this.lastPoll = Date.now();
+    // The first read of a chat replaces nothing, so a second one can go out sooner.
+    if (!f || sidecar.waiting(this.busy, f.loaded ? undefined : 5000)) return;
+    this.busy = this.lastPoll = Date.now();
     const way = this.wayIn;
     try {
       const t0 = now();

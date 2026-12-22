@@ -58,8 +58,8 @@ async function saveMarks(m) {
 
 // One `glance` for every agent, at most each GLANCE_MS (`force`: now). Redraws only when a line changed.
 export async function pollGlance(cx, force = false) {
-  if (busy || (!force && Date.now() - Math.max(last, shared(KEY_AT) ?? 0) < GLANCE_MS)) return;
-  busy = true; last = Date.now(); setShared(KEY_AT, last);
+  if (sidecar.waiting(busy) || (!force && Date.now() - Math.max(last, shared(KEY_AT) ?? 0) < GLANCE_MS)) return;
+  busy = last = Date.now(); setShared(KEY_AT, last);
   const asked = last;
   try {
     await loadMarks();

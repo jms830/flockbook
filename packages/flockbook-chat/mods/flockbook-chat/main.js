@@ -16,12 +16,13 @@ import { ChatView } from "./chat.js";
 import { MenuView } from "./menu.js";
 import { ViewerView } from "./viewer.js";
 import { agentName, currentAgent, KEY_AGENT, tabAgents } from "./state.js";
-import { chatShown, chatStack, chooseChatView, prefersChat, showChatView } from "./chatview.js";
+import { chatShown, chatStack, chooseChatView, prefersChat, rememberView, showChatView } from "./chatview.js";
 import { fill, statusMark } from "./ui.js";
 import { loadConfig } from "./config.js";
 
 const NAME = "flockbook-chat";
 const FOLLOW_MS = 100;   // how soon the stack shows the view of a tab you went to
+const SETTLE_MS = 300;   // how long after a launcher's choice the panel shows it (openChat)
 const activeSpace = () => spaces().find((s) => s.active) ?? null;
 const activeTab = () => activeSpace()?.tabs?.find((t) => t.active) ?? null;
 const chatTabs = (space) => (space?.tabs ?? []).filter((t) => panes().some((p) => p.tab === t.id && p.mod === NAME));
@@ -50,7 +51,9 @@ export function agentHere() {
 // tab already, or with no agent here and a chat tab to pick in, that tab.
 export function openChat() {
   const space = activeSpace(), here = activeTab();
-  if (chatStack() && hasAgent(here)) { chooseChatView(here, !prefersChat(here)); return; }
+  // Only remembered here. Loading this launcher makes Herdr drop the other copies' waiting calls, and the panel does not run
+  // until it was on screen once: the launcher shows the view a moment later (init), or the panel when it runs (follow).
+  if (chatStack() && hasAgent(here)) { rememberView(here, !prefersChat(here)); return true; }
   if (here && chatTabs(space).some((t) => t.id === here.id)) return;
   const a = agentHere();
   const name = tabName(a);
@@ -86,7 +89,10 @@ export default class FlockbookChat extends View {
     this.view = null;
     // The launcher: only when Herdr opened it as an overlay (not when `herdr-app check` builds it once).
     if (p.overlay != null) {
-      openChat();
+      if (openChat() && cx?.timer) {
+        cx.timer.after(SETTLE_MS, () => { showChatView(prefersChat(activeTab())); closeOverlay(p.overlay); });
+        return;
+      }
       closeOverlay(p.overlay);
     }
   }
@@ -94,6 +100,12 @@ export default class FlockbookChat extends View {
   // The stack is one for all tabs: a tab you go to gets the view it was left in, and one with no agent its terminals.
   follow(cx) {
     const tab = activeTab(), chat = hasAgent(tab) && prefersChat(tab);
+    // The same tab, now with the other view: a launcher chose it. Another tab: at once.
+    if (tab && tab.id === this.tab && chat !== this.chat) {
+      this.chose ??= Date.now();
+      if (Date.now() - this.chose < SETTLE_MS) return;
+    }
+    this.chose = null; this.tab = tab?.id; this.chat = chat;
     showChatView(chat);
     const on = chat ? tab.id : null;
     if (on === this.on) return;

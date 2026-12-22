@@ -27,9 +27,13 @@ export function showChatView(chat) {
   if (child && stack.active !== child) run("layout.select", { stack: STACK, child });
 }
 
-export function chooseChatView(tab, chat) {
+export function rememberView(tab, chat) {
   if (!tab || !chatStack()) return;
   const rest = (shared(KEY_CHATS) ?? []).filter((id) => id !== tab.id);
   setShared(KEY_CHATS, chat ? [...rest, tab.id].slice(-KEPT) : rest);
-  showChatView(chat);
+}
+
+export function chooseChatView(tab, chat) {
+  rememberView(tab, chat);
+  if (tab) showChatView(chat);
 }

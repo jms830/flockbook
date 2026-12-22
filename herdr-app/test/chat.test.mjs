@@ -258,6 +258,25 @@ test("a problem screen has what to do: copy the install command or the details, 
   } finally { fake.window.platform = "macos"; }
 });
 
+// Herdr drops a mod's waiting calls when it loads another copy of the mod: they never resolve, and nothing says so.
+test("a read that never comes back is asked again, and the chat still loads", async (t) => {
+  const real = Date.now; let ahead = 0; Date.now = () => real() + ahead; t.after(() => { Date.now = real; });
+  fake.agents = [agent("t1", "idle")];
+  let feeds = 0;
+  fake.exec = (_c, args) => {
+    if (args[0] !== "feed") return jl(header, end);
+    return ++feeds === 1 ? new Promise(() => {}) : jl(header, logLine("c1"), { type: "splice", at: 0, count: 1 }, user("u1", "still here"), end);
+  };
+  const cx = fakeCx(); const v = new ChatView(cx); v.width = 900;
+  await new Promise((r) => setTimeout(r, 5));   // not cx.settle(): the first read never ends
+  ahead = 3000; await v.tick(cx);
+  assert.equal(feeds, 1, "a slow read is waited for");
+  ahead = 6000; await v.tick(cx); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(feeds, 2);
+  v.render(cx);
+  assert.match(textOf(lastList._args.render({ start: 0, end: 1 })[0]), /still here/);
+});
+
 test("switching agents shows the other agent's rows", async () => {
   fake.agents = [agent("t1", "idle"), agent("t2", "idle")];
   fake.exec = (_c, args) => jl(header, logLine("c-" + args[2]), { type: "splice", at: 0, count: 1 }, user("u-" + args[2], "from " + args[2]), end);

@@ -19,6 +19,12 @@ export function parseAnswer(stdout) {
   return out;
 }
 
+// Whether a read that started at `since` (ms; false or 0: none) can still answer. exec gives up after 30 s, so an older
+// one is dead: Herdr drops a mod's waiting calls when it loads another copy of the mod, and those never resolve. A lock
+// that only its own read opens would then stay shut for good (a chat that never loads, an approval that never shows).
+// `most`: a shorter wait, for a read that is safe to ask twice.
+export const waiting = (since, most = 35_000) => Boolean(since) && Date.now() - since < most;
+
 // Runs one command. Always resolves: a broken or missing sidecar comes back as `error`.
 // Every call names this app's home (--home), so the helper follows the same flockbook/config.json. It goes
 // last, and the helper reads the last --home, so a text that says "--home" is not taken for it.

@@ -376,10 +376,10 @@ export class Composer {
   // none for gets an empty list: no list shows.
   async loadCommands(cx) {
     const a = this.address;
-    if (!a || !this.agent || this.cmdsBusy) return;
+    if (!a || !this.agent || sidecar.waiting(this.cmdsBusy)) return;
     const had = this.cmds.get(a);
     if (had && Date.now() - had.at < CMDS_MS) return;
-    this.cmdsBusy = true;
+    this.cmdsBusy = Date.now();
     try {
       if (!(await sidecar.hasCommand("commands"))) return;
       const r = await sidecar.commands(a);
@@ -449,8 +449,8 @@ export class Composer {
 
   async pollStatus(cx) {
     const a = this.address;
-    if (!a || this.statusBusy || Date.now() - this.statusAt < STATUS_MS) return;
-    this.statusBusy = true; this.statusAt = Date.now();
+    if (!a || sidecar.waiting(this.statusBusy) || Date.now() - this.statusAt < STATUS_MS) return;
+    this.statusBusy = this.statusAt = Date.now();
     try {
       const r = await sidecar.status(a);
       const line = r.error ? null : r.lines.find((l) => l.type === "status") ?? null;

@@ -106,8 +106,8 @@ export class Cards {
     if (!address) return;
     const e = this.entry(address);
     if (!want) { if (e.card || e.note) { e.card = null; e.note = null; cx.notify(); } return; }
-    if (e.busy || e.sending || (!force && Date.now() - e.at < CARD_MS)) return;
-    e.busy = true; e.at = Date.now();
+    if (sidecar.waiting(e.busy) || e.sending || (!force && Date.now() - e.at < CARD_MS)) return;
+    e.busy = e.at = Date.now();
     try {
       const full = shared(KEY_FULL);
       const fromFull = full?.address === address && full.card?.kind === "question" && !full.card.unread && (!e.card || e.card.request === full.card.request) ? full.card : null;

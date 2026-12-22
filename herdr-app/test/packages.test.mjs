@@ -197,7 +197,7 @@ const chatStack = (active) => ({ type: "column", children: [{ id: "chat-view", t
   { id: "chat-view-chat", type: "block", content: { mod: "flockbook-chat", props: { view: "panel" } } },
   { id: "main", type: "block", content: { tab: "active" } }] }] });
 
-test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent shows its terminals", async () => {
+test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent shows its terminals", async (t) => {
   const { default: Main, plainTitle, shortFolder } = await import(`${CHAT}main.js`);
   fake.exec = null;
   fake.agents = [agent("a1", "idle", { tab: "tb1" }), agent("a2", "idle", { tab: "tb2" })];
@@ -210,8 +210,13 @@ test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent s
   m.follow(cx);
   assert.deepEqual(selects(), [], "a tab opens on its terminals");
   // The palette's entry, a key or the header's button: the launcher switches the shown tab and closes itself.
-  const open = () => { fake.props = { overlay: "launcher" }; new Main().init({}, fakeCx()); fake.props = { view: "panel" }; };
-  open();
+  // The palette's entry or a key: the launcher only remembers the view. Loading it makes Herdr drop the panel's waiting
+  // calls, so the panel shows the chat, and starts to read, a moment later.
+  const real = Date.now; let ahead = 0; Date.now = () => real() + ahead; t.after(() => { Date.now = real; });
+  const launch = () => { fake.props = { overlay: "launcher" }; new Main().init({}, fakeCx()); fake.props = { view: "panel" }; };
+  launch(); m.follow(cx);
+  assert.deepEqual(selects(), [], "not while the launcher loads");
+  ahead += 400; m.follow(cx);
   assert.deepEqual(selects(), ["chat-view-chat"]);
   shows("chat-view-chat"); m.follow(cx);
   assert.match(textOf(byId(m.render(cx), "chat-switch")), /Chat Terminal/);
@@ -225,7 +230,7 @@ test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent s
   go("tb1"); byId(m.render(cx), "chat-to-terminal")._h.on_click(null, cx);
   assert.equal(selects().at(-1), "main");
   assert.deepEqual(log.run.at(-1), ["agent.focus", { terminal: "a1" }]);
-  shows("main"); fake.props = { overlay: "launcher" }; new Main().init({}, fakeCx());
+  shows("main"); m.follow(cx); launch(); m.follow(cx); ahead += 400; m.follow(cx);
   assert.equal(selects().at(-1), "chat-view-chat");
   assert.equal(log.run.filter(([n]) => n === "tab.new").length, 0);
   assert.equal(plainTitle({ title: "π \u280b \u{f0d20} PARA: Chart areas" }), "PARA: Chart areas");
