@@ -212,3 +212,80 @@ fn refused_before_any_key() {
     assert!(matches!(answer_question(&f, "p", &f.q, &[a(&[0], ""), a(&[0], "")], None), Err(HerdrError::Question(QuestionFailure::NotOnScreen))));
     assert_eq!(*f.count.borrow(), 0);
 }
+
+fn legacy(questions: serde_json::Value) -> Option<QuestionRequest> {
+    omp("toolu_2", json!({ "questions": questions }).as_object().unwrap())
+}
+
+/// omp 19.8 still takes the older `questions` list and draws it as a form: a label is "label — description".
+#[test]
+fn the_older_questions_list_is_the_form_omp_makes_of_it() {
+    let q = legacy(json!([
+        {"id": "route", "question": "Which route?", "options": [{"label": "Local", "description": "Keeps the session here."}, {"label": "Remote"}], "recommended": 1},
+        {"question": "Which targets?", "multi": true, "options": ["Desktop", "Phone"]},
+    ]))
+    .unwrap();
+    let (a, b) = (&q.questions[0], &q.questions[1]);
+    assert_eq!((a.id.as_str(), a.text.as_str(), a.multi_select), ("route", "Which route?", false));
+    assert_eq!(a.options, [option("Local — Keeps the session here.", "", false), option("Remote", "", true)]);
+    assert_eq!((b.id.as_str(), b.text.as_str(), b.multi_select), ("q2", "Which targets?", true), "no id: omp names it q<place>");
+    assert_eq!(b.options, [option("Desktop", "", false), option("Phone", "", false)]);
+    // a question that takes typed text is a textarea in the form: answered in the terminal, with its neighbours
+    assert!(legacy(json!([{"question": "Why?"}, {"question": "Which?", "options": ["a", "b"]}])).is_none());
+    assert!(legacy(json!([])).is_none() && legacy(json!([{"id": "x"}])).is_none());
+    // omp's own escaping: a label with markup stays text
+    let q = legacy(json!([{"id": "r", "question": "Use <b>?", "options": [{"label": "Q&A", "description": "a \"b\""}, "x"]}])).unwrap();
+    assert_eq!((q.questions[0].text.as_str(), q.questions[0].options[0].label.as_str()), ("Use <b>?", "Q&A — a \"b\""));
+}
+
+#[test]
+fn the_older_list_is_answered_by_name() {
+    let q = legacy(json!([{"id": "route", "question": "Which route?", "options": ["Local", "Remote"]}])).unwrap();
+    let d = json!({"answers": [{"name": "route", "question": "Which route?", "answer": "Remote"}]});
+    assert_eq!(omp_state(&q, false, Some(&d)), QuestionState::Answered(Some(vec!["Remote".into()])));
+}
+
+/// What omp does not draw as a field is no reason to refuse the form; what it draws as its own row is.
+#[test]
+fn controls_omp_ignores_and_labels_it_finds_elsewhere() {
+    let with = |x: &str| ask(&TWO.replace("</form>", &format!("{x}</form>")));
+    for x in [
+        r#"<input type="hidden" name="h" value="1">"#,
+        r#"<input type="submit" value="Send"><button>Go</button>"#,
+        "<script>var a = 1;</script><style>p { color: red }</style>",
+    ] {
+        assert_eq!(with(x), ask(TWO), "{x}");
+    }
+    let detached = ask(
+        r#"<form><p>Which one?</p><input type="radio" id="a" name="n"> <label for="a">First <i>pick</i></label>
+        <input type="radio" id="b" name="n" aria-label="Second pick"> <input type="radio" name="n" value="third"></form>"#,
+    )
+    .unwrap();
+    assert_eq!(detached.questions[0].text, "Which one?");
+    let labels: Vec<&str> = detached.questions[0].options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["First pick", "Second pick", "third"]);
+    // omp adds no "Other: type your own" row to a group that has an option saying "Other": the keys would wait for it
+    let other = |label: &str| ask(&format!(r#"<form><fieldset><legend>Route?</legend><label><input type="radio" name="r"> {label}</label><label><input type="radio" name="r"> Local</label></fieldset></form>"#));
+    assert!(other("Other: manual setup").is_none() && other("  other").is_none() && other("Other…").is_none());
+    assert!(other("Otherwise").is_some() && other("Another way").is_some());
+    // omp does not say how it draws a disabled option
+    assert!(with("").is_some() && ask(&TWO.replace("name=\"checks\" value=\"lint\"", "name=\"checks\" value=\"lint\" disabled")).is_none());
+}
+
+/// The box in omp's other symbol presets (Ovis fixtures, omp 19.1.0 and 19.4.5).
+#[test]
+fn the_row_with_the_cursor_in_every_symbol_preset() {
+    let row = |s: &str| omp_row(s).unwrap();
+    let r = row(include_str!("fixtures/omp/omp-form-19.1.0-ascii-radio-80.txt"));
+    assert_eq!((r.text.as_str(), r.mark), ("SQLite:onefile,nonewservice", Some((false, true))), "ascii: `> (o)`");
+    let r = row(include_str!("fixtures/omp/omp-form-19.1.0-nerd-checkbox-80.txt"));
+    assert_eq!((r.text.as_str(), r.mark), ("Desktop", Some((true, true))), "Nerd Font: a cursor and a ticked box");
+    let r = row(include_str!("fixtures/omp/omp-form-19.4.5-legacy-one-checkbox-80.txt"));
+    assert_eq!((r.text.as_str(), r.mark), ("Desktop", Some((true, false))));
+    let r = row(include_str!("fixtures/omp/omp-form-19.4.5-legacy-wrap-other-46.txt"));
+    assert_eq!((r.text.as_str(), r.mark), ("Local", Some((false, false))));
+    // the option that says "Other" itself: no "Other: type your own" row is drawn after it
+    let r = row(include_str!("fixtures/omp/omp-form-19.4.5-legacy-other-radio-focused-80.txt"));
+    assert_eq!((r.text.as_str(), r.mark), ("Other:manualsetup—Configurebyhand.", Some((false, true))));
+    assert_eq!(omp_row(include_str!("fixtures/omp/omp-approval-18.13.2-unicode-wide.txt")), None, "an approval is no form");
+}

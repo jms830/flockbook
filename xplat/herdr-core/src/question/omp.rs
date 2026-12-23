@@ -5,8 +5,14 @@
 //! The box shows one group open at a time, with "❯" on the row the keys act on; the box scrolls, but that row is always
 //! whole. So the answer walks the rows from the first to Submit, one key at a time, and before each key the row must be
 //! the expected one: its text, its kind (◉ ○ or ☑ ☐) and its mark. Anything else stops it, with nothing submitted.
+//!
+//! omp's form rules (which controls it draws, how it labels an option, when it adds its own "Other" row, the older
+//! `questions` list it rebuilds as a form) and its symbol presets follow Ovis (https://github.com/ovis-sh/ovis, MIT,
+//! Copyright (c) 2026 devswha: `apps/host/dialogs/omp-form.ts`, `omp-form-html.ts`), checked against omp 19.8.11's own
+//! source. See THIRD_PARTY_NOTICES.md.
 
 use super::*;
+use std::collections::HashSet;
 
 /// A piece of the form: a tag in lower case with its attributes ("/label" for an end), or text.
 enum Piece {
@@ -99,43 +105,154 @@ fn attributes(s: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// The question list omp took before it asked for a form, rebuilt as the form omp rebuilds from it (`legacyQuestionsHtml`,
+/// tools/ask.ts): a fieldset per question, a radio or checkbox per option labelled "label — description", the
+/// `recommended` one checked. A question without options is a textarea, which no key answers here.
+fn legacy_html(questions: &Value) -> Option<String> {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;")
+    }
+    let list = questions.as_array().filter(|l| !l.is_empty())?;
+    let mut out = String::from("<form>");
+    for (n, item) in list.iter().enumerate() {
+        let item = item.as_object()?;
+        let question = as_str(item.get("question"))?;
+        let name = esc(&as_str(item.get("id")).filter(|i| !i.is_empty()).map_or_else(|| format!("q{}", n + 1), String::from));
+        let kind = if item.get("multi") == Some(&Value::Bool(true)) { "checkbox" } else { "radio" };
+        let options = item.get("options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        out.push_str(&format!("<fieldset><legend>{}</legend>", esc(question)));
+        if options.is_empty() {
+            out.push_str(&format!("<textarea name=\"{name}\"></textarea>"));
+        }
+        for (i, option) in options.iter().enumerate() {
+            let (label, description) = match option.as_object() {
+                Some(o) => (as_str(o.get("label"))?, as_str(o.get("description"))),
+                None => (option.as_str()?, None),
+            };
+            let checked = if item.get("recommended").and_then(Value::as_u64) == Some(i as u64) { " checked" } else { "" };
+            let more = description.map(|d| format!(" — {}", esc(d))).unwrap_or_default();
+            out.push_str(&format!("<label><input type=\"{kind}\" name=\"{name}\" value=\"{}\"{checked}> {}{more}</label>", esc(label), esc(label)));
+        }
+        out.push_str("</fieldset>");
+    }
+    out.push_str("</form>");
+    Some(out)
+}
+
+/// The labels `<label for="id">` gives the controls outside them (omp reads the first label of an id), as the position
+/// of the label's tag and the text: omp draws such a label's text nowhere else.
+fn detached_labels(ps: &[Piece]) -> (HashSet<usize>, HashMap<String, String>) {
+    let ids: HashSet<&str> = ps
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Tag(n, at) if matches!(n.as_str(), "input" | "select" | "textarea") => at.get("id").map(String::as_str),
+            _ => None,
+        })
+        .collect();
+    let (mut at_tags, mut texts) = (HashSet::new(), HashMap::<String, String>::new());
+    // the label being read: its tag, its `for`, its text, whether it holds a control
+    let mut open: Option<(usize, Option<&String>, String, bool)> = None;
+    for (i, p) in ps.iter().enumerate() {
+        match p {
+            Piece::Tag(n, a) if n == "label" => open = Some((i, a.get("for"), String::new(), false)),
+            Piece::Tag(n, _) if matches!(n.as_str(), "input" | "select" | "textarea") => {
+                if let Some(o) = &mut open {
+                    o.3 = true;
+                }
+            }
+            Piece::Tag(n, _) if n == "/label" => {
+                if let Some((tag, Some(f), text, false)) = open.take() {
+                    if ids.contains(f.as_str()) && !texts.contains_key(f) {
+                        texts.insert(f.clone(), flat(&text));
+                        at_tags.insert(tag);
+                    }
+                }
+            }
+            Piece::Text(t) => {
+                if let Some(o) = &mut open {
+                    o.2.push_str(t);
+                }
+            }
+            _ => {}
+        }
+    }
+    (at_tags, texts)
+}
+
+/// Elements omp's parser skips with what is in them (pi-tui html-form/parse.ts).
+const SKIPPED: [&str; 8] = ["button", "head", "iframe", "noscript", "script", "style", "template", "title"];
+
+/// omp adds its own "Other" row to a group unless one of its labels starts with the word itself (parse.ts).
+fn says_other(label: &str) -> bool {
+    let l = label.trim_start().to_lowercase();
+    l.strip_prefix("other").is_some_and(|rest| !rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_'))
+}
+
 /// The form's radio and checkbox groups, one question each: `id` is the group's `name`, the text its legend, and
-/// `header` what the form says before it. A preselected option is `recommended`.
+/// `header` what the form says before it. A preselected option is `recommended`. An option is labelled as omp labels
+/// it: the text of the `<label>` around it, else the `<label for>` that names it, else its `aria-label` or `title`,
+/// else its value or name. A call that carries the older `questions` list is read as the form omp makes of it.
 pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
+    let html = match as_str(input.get("html")) {
+        Some(h) => h.to_string(),
+        None => legacy_html(input.get("questions")?)?,
+    };
     let mut questions: Vec<Question> = vec![];
     let (mut legend, mut before, mut label) = (None::<String>, String::new(), None::<String>);
-    let mut open: Option<(usize, bool)> = None; // the option whose label is being read: its question, its `checked`
+    // the option whose label is being read: its question, its `checked`, the label it has without the text around it
+    let mut open: Option<(usize, bool, String)> = None;
     let mut in_legend = false;
-    let end = |questions: &mut Vec<Question>, open: &mut Option<(usize, bool)>, label: &mut Option<String>| {
-        if let (Some((q, checked)), Some(l)) = (open.take(), label.take()) {
-            questions[q].options.push(option(&flat(&l), "", checked));
+    let (mut skip, mut swallow) = (0usize, false);
+    let end = |questions: &mut Vec<Question>, open: &mut Option<(usize, bool, String)>, label: &mut Option<String>| {
+        if let (Some((q, checked, fallback)), Some(l)) = (open.take(), label.take()) {
+            let text = flat(&l);
+            questions[q].options.push(option(if text.is_empty() { &fallback } else { &text }, "", checked));
         }
     };
-    for p in pieces(as_str(input.get("html"))?)? {
+    let ps = pieces(&html)?;
+    let (detached, for_labels) = detached_labels(&ps);
+    for (at_piece, p) in ps.into_iter().enumerate() {
         match p {
+            Piece::Text(_) if skip > 0 || swallow => {}
             Piece::Text(t) => match (&mut label, in_legend) {
                 (Some(l), _) => l.push_str(&t),
                 (None, true) => legend.get_or_insert_with(String::new).push_str(&t),
                 (None, false) => before.push_str(&t),
             },
             Piece::Tag(name, at) => match name.as_str() {
+                n if SKIPPED.contains(&n) => skip += 1,
+                n if n.strip_prefix('/').is_some_and(|n| SKIPPED.contains(&n)) => skip = skip.saturating_sub(1),
+                _ if skip > 0 => {}
                 "legend" => {
                     in_legend = true;
                     legend = None;
                 }
                 "/legend" => in_legend = false,
                 "/fieldset" => legend = None,
+                "label" if detached.contains(&at_piece) => swallow = true,
+                "/label" if swallow => swallow = false,
                 "label" => label = Some(String::new()),
                 "/label" => end(&mut questions, &mut open, &mut label),
                 "input" => {
-                    let multi = match at.get("type").map(String::as_str) {
+                    let multi = match at.get("type").map(|t| t.to_ascii_lowercase()).as_deref() {
+                        // omp draws none of these as a field
+                        Some("submit" | "button" | "reset" | "image" | "file" | "hidden") => continue,
                         Some("radio") => false,
                         Some("checkbox") => true,
                         _ => return None,
                     };
+                    // How omp draws a disabled option is not known here.
+                    if at.contains_key("disabled") {
+                        return None;
+                    }
                     let group = at.get("name").filter(|n| !n.is_empty())?;
-                    // Only an input inside its label: its text is then known.
-                    label.as_ref()?;
+                    let named = at
+                        .get("id")
+                        .and_then(|i| for_labels.get(i))
+                        .filter(|t| !t.is_empty())
+                        .cloned()
+                        .or_else(|| at.get("aria-label").or(at.get("title")).map(|t| flat(t)).filter(|t| !t.is_empty()))
+                        .unwrap_or_else(|| flat(at.get("value").unwrap_or(group)));
                     let q = match questions.iter().position(|q| q.id == *group) {
                         Some(q) if q + 1 == questions.len() && questions[q].multi_select == multi => q,
                         Some(_) => return None, // the group goes on after another one
@@ -150,7 +267,10 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
                             questions.len() - 1
                         }
                     };
-                    if open.replace((q, at.contains_key("checked"))).is_some() {
+                    let checked = at.contains_key("checked");
+                    if label.is_none() {
+                        questions[q].options.push(option(&named, "", checked));
+                    } else if open.replace((q, checked, named)).is_some() {
                         return None;
                     }
                 }
@@ -164,8 +284,11 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
             },
         }
     }
-    // omp gives a group of one checkbox no "Other" row: a yes or no, answered in the terminal.
-    if questions.is_empty() || questions.iter().any(|q| q.text.is_empty() || q.options.len() < 2 || q.options.iter().any(|o| o.label.is_empty())) {
+    // omp gives a group of one checkbox no "Other" row: a yes or no, answered in the terminal. It gives none either to a
+    // group with an option that says "Other" itself, and the keys below walk to an "Other: type your own" row.
+    if questions.is_empty()
+        || questions.iter().any(|q| q.text.is_empty() || q.options.len() < 2 || q.options.iter().any(|o| o.label.is_empty() || says_other(&o.label)))
+    {
         return None;
     }
     Some(new_request(id, "omp", Delivery::Picker, questions))
@@ -194,26 +317,57 @@ pub struct OmpRow {
     pub mark: Option<(bool, bool)>,
 }
 
+/// omp draws its marks in the user's symbol preset: unicode, Nerd Font, or ascii (`(o)`, `[x]`).
+const MARKS: [(&str, (bool, bool)); 12] = [
+    ("◉", (false, true)),
+    ("○", (false, false)),
+    ("☑", (true, true)),
+    ("☐", (true, false)),
+    ("\u{f192}", (false, true)),
+    ("\u{f10c}", (false, false)),
+    ("\u{f14a}", (true, true)),
+    ("\u{f096}", (true, false)),
+    ("(o)", (false, true)),
+    ("( )", (false, false)),
+    ("[x]", (true, true)),
+    ("[ ]", (true, false)),
+];
+
+/// The cursor omp draws in front of the row the keys act on, in the same presets.
+const CURSORS: [&str; 3] = ["❯", "\u{f054}", ">"];
+
+/// The inside of a box row: omp's frame is `│` or, in the ascii preset, `|`; a scrollbar may follow the text.
+fn frame(l: &str) -> Option<&str> {
+    let l = l.strip_prefix(['│', '|'])?.strip_suffix(['│', '|'])?;
+    Some(l.trim_end().trim_end_matches(['│', '█', '|']).trim_end())
+}
+
+/// The cursor at the start of a row (a cursor is followed by a space), and what comes after it.
+fn cursor_row(l: &str) -> Option<&str> {
+    let l = l.trim_start();
+    CURSORS.iter().find_map(|c| l.strip_prefix(c)?.strip_prefix(' ')).map(str::trim_start)
+}
+
 pub fn omp_row(screen: &str) -> Option<OmpRow> {
     let lines: Vec<&str> = screen.split('\n').collect();
-    let top = lines.iter().rposition(|l| trim_ws(l).starts_with("╭─ Ask"))?;
+    let top = lines.iter().rposition(|l| {
+        let l = trim_ws(l);
+        l.starts_with("╭─ Ask") || l.starts_with("+- Ask")
+    })?;
     let mut body = vec![];
     for l in &lines[top + 1..] {
         let l = trim_ws(l);
-        if l.starts_with('╰') {
-            let at = body.iter().position(|l: &&str| l.trim_start().starts_with('❯'))?;
-            if body.iter().skip(at + 1).any(|l| l.trim_start().starts_with('❯')) {
+        if l.starts_with('╰') || (l.starts_with("+-") && l.ends_with('+')) {
+            let at = body.iter().position(|l: &&str| cursor_row(l).is_some())?;
+            if body.iter().skip(at + 1).any(|l| cursor_row(l).is_some()) {
                 return None;
             }
-            let first = body[at].trim_start().strip_prefix('❯')?.trim_start();
-            let mark = match first.chars().next()? {
-                '◉' => Some((false, true)),
-                '○' => Some((false, false)),
-                '☑' => Some((true, true)),
-                '☐' => Some((true, false)),
-                _ => None,
+            let first = cursor_row(body[at])?;
+            let mark = MARKS.iter().find(|(m, _)| first.starts_with(m));
+            let mut text: String = match mark {
+                Some((m, _)) => first[m.len()..].to_string(),
+                None => first.to_string(),
             };
-            let mut text = if mark.is_some() { first.chars().skip(1).collect() } else { first.to_string() };
             // A wrapped row goes on below it, further in than any row starts ("  ○ …").
             for l in &body[at + 1..] {
                 if mark.is_none() || l.len() - l.trim_start().len() < 5 || l.trim().is_empty() {
@@ -221,10 +375,10 @@ pub fn omp_row(screen: &str) -> Option<OmpRow> {
                 }
                 text.push_str(l);
             }
-            return Some(OmpRow { text: bare(&text), mark });
+            return Some(OmpRow { text: bare(&text), mark: mark.map(|(_, m)| *m) });
         }
-        // Without the frame, and the scrollbar ("│", "█") at its right.
-        body.push(l.strip_prefix('│')?.strip_suffix('│')?.trim_end().trim_end_matches(['│', '█']).trim_end());
+        // Without the frame, and the scrollbar at its right.
+        body.push(frame(l)?);
     }
     None
 }
