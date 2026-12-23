@@ -53,6 +53,25 @@ test("approval card: Allow once sends approve --allow with the card's request, t
   assert.equal(c.view("t1", T), null);
 });
 
+test("a waiting agent with nothing readable as a card: the chat says it waits in the terminal, on the second read", async () => {
+  const cx = fakeCx(); const c = new Cards();
+  cardNow = null;
+  await c.poll(cx, "t1", true, true);
+  assert.equal(c.view("t1", T), null);
+  await c.poll(cx, "t1", true, true);
+  const el = c.view("t1", T);
+  assert.match(textOf(el), /waits in the terminal/);
+  byId(el, "card-terminal")._h.on_click({}, cx); await cx.settle();
+  assert.equal(log.overlays.length, 1);
+  cardNow = approval;
+  await c.poll(cx, "t1", true, true);
+  assert.match(textOf(c.view("t1", T)), /Bash command/);
+  cardNow = null;
+  await c.poll(cx, "t1", true, true); await c.poll(cx, "t1", true, true);
+  await c.poll(cx, "t1", false);
+  assert.equal(c.view("t1", T), null);
+});
+
 test("Deny sends --deny; a changed card shows the new one with a note", async () => {
   const cx = fakeCx(); const c = new Cards();
   await c.poll(cx, "t1", true);
@@ -68,9 +87,9 @@ test("Deny sends --deny; a changed card shows the new one with a note", async ()
 test("omp's card with `session` offers Allow for session, which sends approve --session; without it there is no button", async () => {
   const cx = fakeCx(); const c = new Cards();
   await c.poll(cx, "t1", true);
-  assert.equal(byId(c.view("t1", T), "card-session"), undefined, "no `session` on the card: no button");
+  assert.equal(byId(c.view("t1", T), "card-session"), null, "no `session` on the card: no button");
   cardNow = { ...approval, session: true };
-  await c.poll(cx, "t1", true);
+  await c.poll(cx, "t1", true, true);
   byId(c.view("t1", T), "card-session")._h.on_click({}, cx); await cx.settle();
   assert.deepEqual(acts[0].slice(0, 6), ["approve", "--terminal", "t1", "--request", "toolu_1", "--session"]);
 });

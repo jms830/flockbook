@@ -107,7 +107,7 @@ export class Cards {
   async poll(cx, address, want, force = false) {
     if (!address) return;
     const e = this.entry(address);
-    if (!want) { if (e.card || e.note) { e.card = null; e.note = null; cx.notify(); } return; }
+    if (!want) { if (e.card || e.note || e.miss) { e.card = null; e.note = null; e.miss = 0; cx.notify(); } return; }
     if (sidecar.waiting(e.busy) || e.sending || (!force && Date.now() - e.at < CARD_MS)) return;
     e.busy = e.at = Date.now();
     try {
@@ -130,6 +130,9 @@ export class Cards {
       }
       // A new card takes the keyboard (1-9, Enter), unless you are typing a reply.
       if (fresh && address === this.shown && this.focus && this.canFocus()) this.focus.focus();
+      // Two reads in a row without a card: the chat says the agent waits in the terminal (one may be the moment after an answer).
+      const miss = card ? 0 : Math.min(2, (e.miss ?? 0) + 1);
+      if (miss !== e.miss) { e.miss = miss; if (miss !== 1) cx.notify(); }
       if (!e.read) { e.read = true; cx.notify(); }
     } finally { e.busy = false; }
   }
@@ -225,11 +228,12 @@ export class Cards {
     return this.act(cx, address, (c) => sidecar.answer(address, c.request, answers));
   }
 
-  // The card for `address`, or null. `id` makes the ids unique when two views show one.
+  // The card for `address`, or null. `id` makes the ids unique when two views show one. An agent that
+  // waits with nothing readable as a card gets the "waits in the terminal" box: the chat must say so.
   view(address, t, id = "card") {
     const e = this.byAgent.get(address);
     const c = e?.card;
-    if (!c && !e?.note) return null;
+    if (!c && !e?.note && !(e?.miss >= 2)) return null;
     const button = (bid, label, primary, action, off = false, key = null) =>
       uiButton(t, `${id}-${bid}`, label, (cx) => cx.spawn((cx) => action(cx)), { kind: primary ? "primary" : "plain", off, key });
     const box = v_flex().id(id).w_full().max_w(800).p(16).gap(14).rounded(14).bg(t.raised).shadow_sm();
