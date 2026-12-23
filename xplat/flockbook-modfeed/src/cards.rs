@@ -443,6 +443,7 @@ fn restore_full_question(q: &QuestionRequest, fq: &FeedQuestion) -> Option<Quest
                     .collect(),
                 multi_select: x.multi,
                 cut_labels: x.cut_labels,
+                control: Control::Choice,
             })
             .collect(),
     })

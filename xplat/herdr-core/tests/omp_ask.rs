@@ -30,15 +30,43 @@ fn other_controls_are_answered_in_the_terminal() {
     let with = |x: &str| ask(&TWO.replace("</form>", &format!("{x}</form>")));
     assert!(with("").is_some());
     for x in [
-        r#"<label>Days <input type="number" name="d"></label>"#,
-        r#"<label>Name <input name="n"></label>"#,
         "<label>Why <textarea name=\"w\"></textarea></label>",
         "<select name=\"r\"><option>US</option></select>",
+        "<label>Days <select name=\"d\" multiple><option>1</option><option>2</option></select></label>",
+        r#"<label>When <input type="date" name="d"></label>"#,
+        r#"<label>Pass <input type="password" name="p"></label>"#,
+        r#"<label>Days <input type="number" name="d" min="1" max="9"></label>"#,
+        r#"<label>Name <input name="n" value="Ada"></label>"#,
+        r#"<label>Name <input name="n" disabled></label>"#,
+        r#"<label>Name <input></label>"#,
+        r#"<label>Name <input name="store"></label>"#,
+        r#"<label>Submit <input name="s"></label>"#,
+        "<label>Where <select name=\"r\"><option>US</option><option disabled>EU</option></select></label>",
         r#"<label><input type="checkbox" name="agree"> Also delete old copies</label>"#,
     ] {
         assert!(with(x).is_none(), "{x}");
     }
     assert!(ask("<form><booldeck><card name=\"a\"><p>Fix?</p></card></booldeck></form>").is_none());
+}
+
+/// A text field and a dropdown are questions of their own, in the form's order, named as omp names them on screen.
+#[test]
+fn a_text_field_and_a_dropdown_are_questions() {
+    // the call the live capture below was made from
+    let q = ask(r#"<form><label>Nickname <input type="text" name="nick"></label><label>Colour <select name="color"><option value="red">red</option><option value="green">green</option><option value="blue">blue</option></select></label></form>"#).unwrap();
+    let (a, b) = (&q.questions[0], &q.questions[1]);
+    assert_eq!((a.id.as_str(), a.text.as_str(), a.control, a.options.len()), ("nick", "Nickname", Control::Text, 0));
+    assert_eq!((b.id.as_str(), b.text.as_str(), b.control, b.multi_select), ("color", "Colour", Control::Select, false));
+    assert_eq!(b.options, [option("red", "", false), option("green", "", false), option("blue", "", false)]);
+    // a label elsewhere, the name when there is none, the text before a dropdown, and the radio group around them
+    let q = ask(&TWO.replace("</form>", r#"<p>Pick one</p><select name="s"><option>a</option><option>b</option></select><label for="e">E-mail</label><input id="e" type="email" name="mail"><input name="first_name"></form>"#)).unwrap();
+    let texts: Vec<(&str, Control)> = q.questions.iter().map(|x| (x.text.as_str(), x.control)).collect();
+    assert_eq!(&texts[2..], [("Pick one", Control::Select), ("E-mail", Control::Text), ("first name", Control::Text)]);
+    assert_eq!(&texts[..2], [("Which store?", Control::Choice), ("Which checks?", Control::Choice)]);
+    // the answers come back by name, a text one as the text
+    let d = json!({"answers":[{"name":"nick","question":"Nickname","answer":"abc"},{"name":"color","question":"Colour","answer":"green"}]});
+    let q = ask(r#"<form><label>Nickname <input name="nick"></label><label>Colour <select name="color"><option>red</option><option>green</option></select></label></form>"#).unwrap();
+    assert_eq!(omp_state(&q, false, Some(&d)), QuestionState::Answered(Some(vec!["abc".into(), "green".into()])));
 }
 
 #[test]
@@ -301,4 +329,159 @@ fn live_omp_19_8_11_forms() {
     let boxes = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-checkbox.txt");
     let r = omp_row(boxes).unwrap();
     assert_eq!((r.text.as_str(), r.mark), ("Cheese", Some((true, false))));
+}
+
+/// Captured from a live omp 19.8.11 (Nerd Font preset, `hc read`), for the form above: the cursor is on a field's label
+/// row and the row under it holds the field.
+#[test]
+fn live_omp_19_8_11_text_field_and_dropdown() {
+    let text = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-text.txt");
+    assert_eq!(omp_field(text), Some(("Nickname".into(), "".into())), "an empty field draws its bar alone");
+    let dropdown = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-dropdown.txt");
+    assert_eq!(omp_field(dropdown), Some(("Colour".into(), "‹ green ›  2/3".into())));
+    // a field's label is the row with the cursor, and no row of a choice
+    assert_eq!(omp_row(text), Some(OmpRow { text: "Nickname".into(), mark: None }));
+    assert_eq!(omp_field(include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-radio.txt")), None);
+    assert_eq!(omp_field("╭─ Ask · 2 of 2 answered ──╮\n│ ✓ Nickname               │\n│   abc                    │\n│                          │\n│ ❯ Submit                 │\n╰──────────────────────────╯"), None);
+}
+
+/// `<p>Which plan?</p><select name="plan">…`: the caption is a row of its own over a cursor that stands alone.
+#[test]
+fn live_omp_19_8_11_dropdown_without_a_label() {
+    let screen = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-dropdown-nolabel.txt");
+    assert_eq!(omp_field(screen), Some(("".into(), "‹ Free ›  1/2".into())));
+    // a required field's label has omp's star after it
+    assert_eq!(omp_field(include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-required-text.txt")), Some(("City*".into(), "".into())));
+    let q = ask(r#"<form><label for="c">City</label><input id="c" type="text" name="city" required><p>Which plan?</p><select name="plan"><option>Free</option><option>Pro</option></select></form>"#).unwrap();
+    assert_eq!((q.questions[0].text.as_str(), q.questions[0].control, q.questions[1].text.as_str(), q.questions[1].control), ("City", Control::Text, "Which plan?", Control::Select));
+}
+
+/// The box with a text field, a dropdown and a radio group, as the live capture draws the first two: one stop focused,
+/// ←/→ change the dropdown, typing goes into the field. A key that did nothing is the fake's panic.
+struct Fields {
+    q: QuestionRequest,
+    at: RefCell<usize>,
+    text: RefCell<String>,
+    sel: RefCell<usize>,
+    radio: RefCell<usize>,
+    done: RefCell<bool>,
+    typed: RefCell<Vec<String>>,
+    /// Drops this key press (counted from 1), as a lost key would be.
+    lose: usize,
+    count: RefCell<usize>,
+}
+
+impl Fields {
+    fn new(lose: usize) -> Fields {
+        let q = ask(r#"<form><label>Nickname <input name="nick"></label><label>Colour <select name="color"><option>red</option><option>green</option><option>blue</option></select></label><fieldset><legend>Which size?</legend><label><input type="radio" name="size"> S</label><label><input type="radio" name="size"> L</label></fieldset></form>"#).unwrap();
+        Fields { q, at: RefCell::new(0), text: RefCell::new(String::new()), sel: RefCell::new(0), radio: RefCell::new(0), done: RefCell::new(false), typed: RefCell::new(vec![]), lose, count: RefCell::new(0) }
+    }
+}
+
+impl PaneScreen for Fields {
+    fn backend(&self) -> BackendKind {
+        BackendKind::Hc
+    }
+    fn snapshot(&self) -> Result<Vec<Workspace>, HerdrError> {
+        Ok(vec![])
+    }
+    fn visible_text(&self, _: &str) -> Result<String, HerdrError> {
+        if *self.done.borrow() {
+            return Ok("❯ \n".into());
+        }
+        // stops: 0 text, 1 dropdown, 2 and 3 the radio rows, 4 its Other row, 5 Submit
+        let at = *self.at.borrow();
+        let cur = |i: usize| if at == i { "❯" } else { " " };
+        let mut out = vec!["╭─ Ask · 2 of 3 answered ───────────────╮".to_string()];
+        out.push(format!("│ {} Nickname │", cur(0)));
+        out.push(format!("│   │ {} │", self.text.borrow()));
+        out.push(format!("│ {} Colour │", cur(1)));
+        out.push(format!("│   │ ‹ {} ›  {}/3 │", ["red", "green", "blue"][*self.sel.borrow()], *self.sel.borrow() + 1));
+        out.push("│ Which size? │".to_string());
+        let on = *self.radio.borrow();
+        for (i, l) in ["S", "L"].iter().enumerate() {
+            out.push(format!("│ {} {} {l} │", cur(2 + i), if on == i + 1 { '◉' } else { '○' }));
+        }
+        out.push(format!("│ {} ○ Other: type your own │", cur(4)));
+        out.push(format!("│ {} Submit │", cur(5)));
+        out.push("╰───────────────────────────────────────╯\n❯ ".into());
+        Ok(out.join("\n"))
+    }
+    fn respond(&self, _: &str, _: bool) -> Result<(), HerdrError> {
+        unreachable!()
+    }
+    fn send_named_keys(&self, keys: &[String], _: &str) -> Result<(), HerdrError> {
+        for k in keys {
+            *self.count.borrow_mut() += 1;
+            if *self.count.borrow() == self.lose {
+                continue;
+            }
+            let (at, sel) = (*self.at.borrow(), *self.sel.borrow());
+            match (k.as_str(), at) {
+                ("Up", _) => *self.at.borrow_mut() = at.saturating_sub(1),
+                ("Down", _) => *self.at.borrow_mut() = (at + 1).min(5),
+                ("Right", 1) => *self.sel.borrow_mut() = (sel + 1).min(2),
+                ("Left", 1) => *self.sel.borrow_mut() = sel.saturating_sub(1),
+                ("Space", 2 | 3) => *self.radio.borrow_mut() = at - 1,
+                ("Enter", 5) => *self.done.borrow_mut() = true,
+                other => panic!("a key that should not go out: {other:?}"),
+            }
+        }
+        Ok(())
+    }
+    fn send_keys(&self, bytes: &[u8], _: &str) -> Result<(), HerdrError> {
+        assert_eq!(*self.at.borrow(), 0, "typing goes into the text field only");
+        self.typed.borrow_mut().push(String::from_utf8(bytes.to_vec()).unwrap());
+        self.text.borrow_mut().push_str(std::str::from_utf8(bytes).unwrap());
+        Ok(())
+    }
+    fn send_text(&self, _: &str, _: &str) -> Result<(), HerdrError> {
+        unreachable!()
+    }
+    fn pause(&self, _: u64) {}
+}
+
+#[test]
+fn a_text_field_a_dropdown_and_a_group_are_answered_in_order() {
+    let f = Fields::new(0);
+    answer_question(&f, "p", &f.q, &[a(&[], "abc"), a(&[2], ""), a(&[1], "")], None).unwrap();
+    assert!(*f.done.borrow());
+    assert_eq!((f.text.borrow().clone(), *f.sel.borrow(), *f.radio.borrow()), ("abc".into(), 2, 2));
+    assert_eq!(*f.typed.borrow(), ["abc"], "the text is typed once, as it is");
+    // a dropdown moved back to the first option, and back from the last
+    let f = Fields::new(0);
+    *f.sel.borrow_mut() = 2;
+    answer_question(&f, "p", &f.q, &[a(&[], "x y"), a(&[0], ""), a(&[0], "")], None).unwrap();
+    assert_eq!((f.text.borrow().clone(), *f.sel.borrow()), ("x y".into(), 0));
+}
+
+/// What is not a plain answer is refused before any key, and a field that already has text is left as it is.
+#[test]
+fn a_field_or_dropdown_refuses_what_it_cannot_take() {
+    let f = Fields::new(0);
+    let refused = |answers: &[QuestionAnswer]| matches!(answer_question(&f, "p", &f.q, answers, None), Err(HerdrError::Question(QuestionFailure::Unsupported(_))));
+    assert!(refused(&[a(&[], ""), a(&[0], ""), a(&[0], "")]), "no text");
+    assert!(refused(&[a(&[0], "abc"), a(&[0], ""), a(&[0], "")]), "a pick of a field that has no options");
+    assert!(refused(&[a(&[], "abc"), a(&[0], "own"), a(&[0], "")]), "a dropdown has no row for your own answer");
+    assert!(refused(&[a(&[], "abc"), a(&[0, 1], ""), a(&[0], "")]) && refused(&[a(&[], "abc"), a(&[3], ""), a(&[0], "")]));
+    assert!(refused(&[a(&[], &"x".repeat(61)), a(&[0], ""), a(&[0], "")]) && refused(&[a(&[], "a\nb"), a(&[0], ""), a(&[0], "")]));
+    assert_eq!(f.typed.borrow().len(), 0);
+    *f.text.borrow_mut() = "already".into();
+    let r = answer_question(&f, "p", &f.q, &[a(&[], "abc"), a(&[0], ""), a(&[0], "")], None);
+    assert!(matches!(r, Err(HerdrError::Question(QuestionFailure::Stuck(_)))) && f.typed.borrow().is_empty() && *f.text.borrow() == "already", "{r:?}");
+    assert!(!*f.done.borrow());
+}
+
+/// A lost key anywhere: the answer is right or nothing is submitted, never a wrong one.
+#[test]
+fn a_lost_key_never_submits_a_wrong_field_answer() {
+    for lose in 1..=30 {
+        let f = Fields::new(lose);
+        let r = answer_question(&f, "p", &f.q, &[a(&[], "abc"), a(&[2], ""), a(&[1], "")], None);
+        if *f.done.borrow() {
+            assert_eq!((f.text.borrow().clone(), *f.sel.borrow(), *f.radio.borrow()), ("abc".into(), 2, 2), "key {lose}");
+        } else {
+            assert!(r.is_err(), "key {lose}: {r:?}");
+        }
+    }
 }

@@ -218,6 +218,16 @@ impl QOption {
     }
 }
 
+/// How omp's form draws a question: option rows (radio, checkbox), a one-row dropdown (`<select>`) or a text field.
+/// A dropdown has no "Other" row; a text field has no options and its answer is the own text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Control {
+    #[default]
+    Choice,
+    Select,
+    Text,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     /// Codex question id (answers are keyed by it); Claude Code: the question text.
@@ -229,11 +239,12 @@ pub struct Question {
     /// Screen reads only: a row's label may go on in the next line (a wrapped label read as its detail), so the
     /// labels may be cut. The review screen cannot be checked then.
     pub cut_labels: bool,
+    pub control: Control,
 }
 
 impl Question {
     pub fn new(header: &str, text: &str, options: Vec<QOption>, multi_select: bool) -> Self {
-        Question { id: text.into(), header: header.into(), text: text.into(), options, multi_select, cut_labels: false }
+        Question { id: text.into(), header: header.into(), text: text.into(), options, multi_select, cut_labels: false, control: Control::Choice }
     }
 }
 

@@ -1,0 +1,120 @@
+                                                                                       ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄                                                                                    │
+                                                                                       ██  ██       ▀▄▄▀ █ █ █ █▄▄▀                                                                                    │
+                                                                                       ▒▒  ██                  █                                                                                       ┃
+                                                                                           ██       v19.8.11                                                                                           ┃
+                                                                                                                                                                                                       ┃
+                                                                            Tip: Spaghetti code? Try complaining with /omfg                                                                            ┃
+                                                                                                                                                                                                       ┃
+ Connected: slack, executor, seer-share. Still connecting: jcodemunch, jdocmunch…                                                                                                                      ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Call your ask tool exactly once, with an html form containing only: a text input named "nick" labelled "Nickname" (no other controls besides this and the select), and a select named  ┃
+ "color" labelled "Colour" with options red, green, blue. Then reply with exactly what the tool returned and nothing else.</hc>                                                                        ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ Connected: jcodemunch, slack, executor, seer-share. Still connecting: jdocmunch…                                                                                                                      ┃
+                                                                                                                                                                                                       ┃
+11:14:18  ask Asking nickname and colour 1m22s                                                                                                                                                        ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:14:18   83K   144   1.3s   82.3/s                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ Connected to MCP servers: jcodemunch, jdocmunch, slack, executor, seer-share.                                                                                                                         ┃
+                                                                                                                                                                                                       ┃
+ {"nick": "abc", "color": "green"}                                                                                                                                                                     ┃
+  1m30s · 84K tok · $0.35 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:15:43   446   18   83K   0.9s   17.6/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+  Advisor 1 note                                                                                                                                                                                      ┃
+   ▎ ⟨concern⟩ Reply isn't verbatim: tool returned 5 lines starting "User answers:" with pretty-printed JSON;                                                                                          ┃
+   ▎ you sent compacted one-line JSON without the prefix. User asked for "exactly what the tool returned" —                                                                                            ┃
+   ▎ resend the raw text unchanged.                                                                                                                                                                    ┃
+                                                                                                                                                                                                       ┃
+ User answers:                                                                                                                                                                                         ┃
+ {                                                                                                                                                                                                     ┃
+   "nick": "abc",                                                                                                                                                                                      ┃
+   "color": "green"                                                                                                                                                                                    ┃
+ }                                                                                                                                                                                                     ┃
+  151 tok · $0.01 this turn                                                                                                                                                                           ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:15:49   123   28   84K   0.9s   25.6/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+ ※ recap: You asked me to call the ask tool once for a nickname and colour, then echo its output. That's done, with the verbatim result resent; next action is yours.                                  ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Run the shell command: echo sessiontest-one (use the bash tool, nothing else). After it finishes, run exactly the same command again with the bash tool, then say done.</hc>           ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+11:21:13  bash Running echo first time 21.6s                                                                                                                                                          ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:21:13   73   81   84K   0.7s   81.4/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+11:21:35  bash Running echo second time 21ms                                                                                                                                                          ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:21:35   98   81   84K   0.6s   88.3/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+ done                                                                                                                                                                                                  ┃
+  24.4s · 432 tok · $0.03 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:21:36   96   3   84K   0.6s   4.6/s                                                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+  Injecting rule: judge-unproven-done-claim                                                                                                                                                          ┃
+                                                                                                                                                                                                       ┃
+ A completion claim needs its evidence in the same reply: name the check that would fail if the change broke, and quote what it returned. If no check ran and one read-only command would settle it,   ┃
+ run that command before replying instead of reporting a gap. Say "not verified" and name the gap only when closing it needs a write, a long run, or the user (`skill://evidence-bar`).                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ done: both echo sessiontest-one runs returned sessiontest-one.                                                                                                                                        ┃
+  375 tok · $0.01 this turn                                                                                                                                                                           ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:21:37   272   103   84K   0.6s   54.8/s                                                                                                                                            ┃
+                                                                                                                                                                                                       ┃
+ ※ recap: You're running session checks sent through relay messages; the latest, two identical echo commands, finished successfully. Next, send the following test instruction.                        ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Call your ask tool exactly once with this exact html and nothing else changed: <form><label>Nickname <input type="text" name="nick"></label><label>Colour <select                      ┃
+ name="color"><option>red</option><option>green</option><option>blue</option></select></label><fieldset><legend>Which size?</legend><label><input type="radio" name="size" value="s">                  ┃
+ S</label><label><input type="radio" name="size" value="l"> L</label></fieldset></form>   Then reply with exactly what the tool returned.</hc>                                                         ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+11:29:12  ask Asking the supplied form 51.3s                                                                                                                                                          ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:29:12   182   196   85K   0.6s   135.6/s                                                                                                                                           ┃
+                                                                                                                                                                                                       ┃
+ User answers:                                                                                                                                                                                         ┃
+ {                                                                                                                                                                                                     ┃
+   "nick": "zed",                                                                                                                                                                                      ┃
+   "color": "blue",                                                                                                                                                                                    ┃
+   "size": "l"                                                                                                                                                                                         ┃
+ }                                                                                                                                                                                                     ┃
+  53.7s · 655 tok · $0.02 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:30:05   240   37   85K   0.8s   45.6/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Call your ask tool exactly once with this exact html and nothing else changed: <form><label for="c">City</label><input id="c" type="text" name="city" required>                        ┃
+ Which plan?                                                                                                                                                                                           ┃
+ <select name="plan"><option>Free</option><option>Pro</option></select></form>   Then reply with exactly what the tool returned.</hc>                                                                  ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+11:30:22  ask Asking the supplied form 85s                                                                                                                                                            ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 11:30:22   122   136   85K   0.7s   109.4/s                                                                                                                                           ┃
+╭─ Ask · 2 of 2 answered ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓ City                                                                                                                                                                                               │
+│   Oslo                                                                                                                                                                                               │
+│                                                                                                                                                                                                      │
+│ Which plan?                                                                                                                                                                                          │
+│ ❯                                                                                                                                                                                                    │
+│   │ ‹ Free ›  1/2                                                                                                                                                                                    │
+│                                                                                                                                                                                                      │
+│   Submit                                                                                                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  󱊷 Asking the supplied form
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  1m · 󰪡 Sonnet 5.6  ·  fbscratch.SCAMHh ·  8.5%/1M 󰁨 · 󰙺 0.48 0.00 cr +  0.73

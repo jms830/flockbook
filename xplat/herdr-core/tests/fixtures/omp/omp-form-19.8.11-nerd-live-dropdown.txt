@@ -1,0 +1,120 @@
+
+                                                                                    ████████████
+                                                                                       ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                                                                       ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                                                                       ▒▒  ██                  █
+                                                                                           ██       v19.8.11
+
+                                                                            Tip: Spaghetti code? Try complaining with /omfg
+
+ Connected: slack, executor, seer-share. Still connecting: jcodemunch, jdocmunch…
+
+
+ <hc from="t4n">Call your ask tool exactly once, with an html form containing only: a text input named "nick" labelled "Nickname" (no other controls besides this and the select), and a select named
+ "color" labelled "Colour" with options red, green, blue. Then reply with exactly what the tool returned and nothing else.</hc>
+
+
+ Connected: jcodemunch, slack, executor, seer-share. Still connecting: jdocmunch…
+
+11:14:18  ask Asking nickname and colour 77s
+
+ 2026-12-23 11:14:18   83K   144   1.3s   82.3/s
+
+ Connected to MCP servers: jcodemunch, jdocmunch, slack, executor, seer-share.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭─ Ask · 2 of 2 answered ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓ Nickname                                                                                                                                                                                           │
+│   abc                                                                                                                                                                                                │
+│                                                                                                                                                                                                      │
+│ ❯ Colour                                                                                                                                                                                             │
+│   │ ‹ green ›  2/3                                                                                                                                                                                   │
+│                                                                                                                                                                                                      │
+│   Submit                                                                                                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  󱊷 Asking nickname and colour
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  1m · 󰪡 Sonnet 5.6  ·  fbscratch.SCAMHh ·  8.3%/1M 󰁨 · 󰙺 0.33

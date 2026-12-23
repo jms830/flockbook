@@ -1,6 +1,7 @@
 //! omp's `ask` (omp 19.8, live): the call holds one HTML form, which omp draws as a box in the terminal. A question is
-//! a group of radio buttons or checkboxes that share a `name`. A form with any other control (a text field, a list, a
-//! deck of cards) gives no question here: it is answered in the terminal.
+//! a group of radio buttons or checkboxes that share a `name`, a text field (`<input>` of a plain type), or a dropdown
+//! (a single `<select>`). A form with any other control (a textarea, a list, a deck of cards) gives no question here:
+//! it is answered in the terminal.
 //!
 //! The box shows one group open at a time, with "❯" on the row the keys act on; the box scrolls, but that row is always
 //! whole. So the answer walks the rows from the first to Submit, one key at a time, and before each key the row must be
@@ -188,6 +189,37 @@ fn says_other(label: &str) -> bool {
     l.strip_prefix("other").is_some_and(|rest| !rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_'))
 }
 
+/// A text field or a dropdown as a question: `id` is the control's `name`. Its text is what omp shows for it: its own
+/// label (a `<label>` around it replaces this one when it ends), else for a field its name with the dashes and
+/// underscores as spaces, and for a dropdown what the form says before it, the legend, the name (data.ts
+/// `fieldQuestions`). None for what omp may draw otherwise: a disabled or read-only control, a field with text typed in
+/// already (typing would add to it) or with bounds (omp draws them beside the label), a name taken or none.
+fn field(control: Control, at: &HashMap<String, String>, for_labels: &HashMap<String, String>, said: String, legend: Option<&str>, taken: &[Question]) -> Option<Question> {
+    let name = at.get("name").filter(|n| !n.is_empty())?;
+    let refused = ["disabled", "readonly", "min", "max"].iter().any(|a| at.contains_key(*a)) || at.get("value").is_some_and(|v| !v.is_empty());
+    if refused || taken.iter().any(|q| q.id == *name) {
+        return None;
+    }
+    let own = at
+        .get("id")
+        .and_then(|i| for_labels.get(i))
+        .filter(|t| !t.is_empty())
+        .cloned()
+        .or_else(|| at.get("aria-label").or(at.get("title")).map(|t| flat(t)).filter(|t| !t.is_empty()))
+        .unwrap_or_default();
+    let by_name = name.split(['_', '-']).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let legend = legend.map(flat).filter(|l| !l.is_empty());
+    let (header, text) = match (control, own.is_empty(), said.is_empty()) {
+        (_, false, _) => (said, own),
+        (Control::Text, ..) => (said, by_name),
+        (_, true, false) => (String::new(), said),
+        _ => (String::new(), legend.unwrap_or_else(|| name.clone())),
+    };
+    let mut q = new_question(Some(name), &header, &text, vec![], false);
+    q.control = control;
+    Some(q)
+}
+
 /// The form's radio and checkbox groups, one question each: `id` is the group's `name`, the text its legend, and
 /// `header` what the form says before it. A preselected option is `recommended`. An option is labelled as omp labels
 /// it: the text of the `<label>` around it, else the `<label for>` that names it, else its `aria-label` or `title`,
@@ -203,6 +235,8 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
     let mut open: Option<(usize, bool, String)> = None;
     let mut in_legend = false;
     let (mut skip, mut swallow) = (0usize, false);
+    // a dropdown being read, the text of its option, and the field a `<label>` around it is naming
+    let (mut in_select, mut opt, mut pending) = (false, None::<String>, None::<usize>);
     let end = |questions: &mut Vec<Question>, open: &mut Option<(usize, bool, String)>, label: &mut Option<String>| {
         if let (Some((q, checked, fallback)), Some(l)) = (open.take(), label.take()) {
             let text = flat(&l);
@@ -214,6 +248,11 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
     for (at_piece, p) in ps.into_iter().enumerate() {
         match p {
             Piece::Text(_) if skip > 0 || swallow => {}
+            Piece::Text(t) if in_select => {
+                if let Some(o) = &mut opt {
+                    o.push_str(&t);
+                }
+            }
             Piece::Text(t) => match (&mut label, in_legend) {
                 (Some(l), _) => l.push_str(&t),
                 (None, true) => legend.get_or_insert_with(String::new).push_str(&t),
@@ -232,13 +271,30 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
                 "label" if detached.contains(&at_piece) => swallow = true,
                 "/label" if swallow => swallow = false,
                 "label" => label = Some(String::new()),
-                "/label" => end(&mut questions, &mut open, &mut label),
+                "/label" => {
+                    if let (Some(q), Some(l)) = (pending.take(), &label) {
+                        let text = flat(l);
+                        if !text.is_empty() {
+                            questions[q].text = text;
+                        }
+                    }
+                    end(&mut questions, &mut open, &mut label)
+                }
                 "input" => {
                     let multi = match at.get("type").map(|t| t.to_ascii_lowercase()).as_deref() {
                         // omp draws none of these as a field
                         Some("submit" | "button" | "reset" | "image" | "file" | "hidden") => continue,
                         Some("radio") => false,
                         Some("checkbox") => true,
+                        kind if kind.is_none_or(|k| matches!(k, "text" | "search" | "email" | "url" | "tel" | "number")) => {
+                            let said = flat(&std::mem::take(&mut before));
+                            let q = field(Control::Text, &at, &for_labels, said, legend.as_deref(), &questions)?;
+                            questions.push(q);
+                            if label.is_some() {
+                                pending = Some(questions.len() - 1);
+                            }
+                            continue;
+                        }
                         _ => return None,
                     };
                     // How omp draws a disabled option is not known here.
@@ -254,7 +310,7 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
                         .or_else(|| at.get("aria-label").or(at.get("title")).map(|t| flat(t)).filter(|t| !t.is_empty()))
                         .unwrap_or_else(|| flat(at.get("value").unwrap_or(group)));
                     let q = match questions.iter().position(|q| q.id == *group) {
-                        Some(q) if q + 1 == questions.len() && questions[q].multi_select == multi => q,
+                        Some(q) if q + 1 == questions.len() && questions[q].multi_select == multi && questions[q].control == Control::Choice => q,
                         Some(_) => return None, // the group goes on after another one
                         None => {
                             let said = flat(&std::mem::take(&mut before));
@@ -274,7 +330,31 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
                         return None;
                     }
                 }
-                "select" | "textarea" | "booldeck" | "card" => return None,
+                "textarea" | "booldeck" | "card" => return None,
+                "select" => {
+                    if at.contains_key("multiple") {
+                        return None;
+                    }
+                    let said = flat(&std::mem::take(&mut before));
+                    let q = field(Control::Select, &at, &for_labels, said, legend.as_deref(), &questions)?;
+                    questions.push(q);
+                    in_select = true;
+                    if label.is_some() {
+                        pending = Some(questions.len() - 1);
+                    }
+                }
+                "option" if in_select => {
+                    if at.contains_key("disabled") {
+                        return None;
+                    }
+                    opt = Some(String::new());
+                }
+                "/option" => {
+                    if let (Some(t), Some(q)) = (opt.take(), questions.last_mut()) {
+                        q.options.push(option(&flat(&t), "", false));
+                    }
+                }
+                "/select" => in_select = false,
                 // A block ends a line of the text before the questions.
                 "br" | "/p" | "/li" | "/tr" | "/pre" | "/h1" | "/h2" | "/h3" | "/h4" | "/td" | "/th" => match &mut label {
                     Some(l) => l.push(' '),
@@ -285,10 +365,14 @@ pub fn omp(id: &str, input: &Map<String, Value>) -> Option<QuestionRequest> {
         }
     }
     // omp gives a group of one checkbox no "Other" row: a yes or no, answered in the terminal. It gives none either to a
-    // group with an option that says "Other" itself, and the keys below walk to an "Other: type your own" row.
-    if questions.is_empty()
-        || questions.iter().any(|q| q.text.is_empty() || q.options.len() < 2 || q.options.iter().any(|o| o.label.is_empty() || says_other(&o.label)))
-    {
+    // group with an option that says "Other" itself, and the keys below walk to an "Other: type your own" row. A dropdown
+    // has no such row. A field is found on screen by its label row, which "Submit" would be taken for.
+    let unusable = |q: &Question| match q.control {
+        Control::Choice => q.options.len() < 2 || q.options.iter().any(|o| o.label.is_empty() || says_other(&o.label)),
+        Control::Select => q.options.len() < 2 || q.options.iter().any(|o| o.label.is_empty()) || bare(&q.text) == "Submit",
+        Control::Text => bare(&q.text) == "Submit",
+    };
+    if questions.is_empty() || questions.iter().any(|q| q.text.is_empty() || unusable(q)) {
         return None;
     }
     Some(new_request(id, "omp", Delivery::Picker, questions))
@@ -342,13 +426,15 @@ fn frame(l: &str) -> Option<&str> {
     Some(l.trim_end().trim_end_matches(['│', '█', '|']).trim_end())
 }
 
-/// The cursor at the start of a row (a cursor is followed by a space), and what comes after it.
+/// The cursor at the start of a row (a cursor is followed by a space, or ends the row: a dropdown with no label of its
+/// own draws it alone over its value), and what comes after it.
 fn cursor_row(l: &str) -> Option<&str> {
     let l = l.trim_start();
-    CURSORS.iter().find_map(|c| l.strip_prefix(c)?.strip_prefix(' ')).map(str::trim_start)
+    CURSORS.iter().find_map(|c| l.strip_prefix(c)).filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim_start)
 }
 
-pub fn omp_row(screen: &str) -> Option<OmpRow> {
+/// The rows inside the "Ask" box, without its frame and scrollbar. None: no box, or its bottom is not on screen.
+fn ask_body(screen: &str) -> Option<Vec<&str>> {
     let lines: Vec<&str> = screen.split('\n').collect();
     let top = lines.iter().rposition(|l| {
         let l = trim_ws(l);
@@ -358,30 +444,66 @@ pub fn omp_row(screen: &str) -> Option<OmpRow> {
     for l in &lines[top + 1..] {
         let l = trim_ws(l);
         if l.starts_with('╰') || (l.starts_with("+-") && l.ends_with('+')) {
-            let at = body.iter().position(|l: &&str| cursor_row(l).is_some())?;
-            if body.iter().skip(at + 1).any(|l| cursor_row(l).is_some()) {
-                return None;
-            }
-            let first = cursor_row(body[at])?;
-            let mark = MARKS.iter().find(|(m, _)| first.starts_with(m));
-            let mut text: String = match mark {
-                Some((m, _)) => first[m.len()..].to_string(),
-                None => first.to_string(),
-            };
-            // A wrapped row goes on below it, further in than any row starts ("  ○ …").
-            for l in &body[at + 1..] {
-                if mark.is_none() || l.len() - l.trim_start().len() < 5 || l.trim().is_empty() {
-                    break;
-                }
-                text.push_str(l);
-            }
-            return Some(OmpRow { text: bare(&text), mark: mark.map(|(_, m)| *m) });
+            return Some(body);
         }
         // Without the frame, and the scrollbar at its right.
         body.push(frame(l)?);
     }
     None
 }
+
+pub fn omp_row(screen: &str) -> Option<OmpRow> {
+    let body = ask_body(screen)?;
+    let at = body.iter().position(|l| cursor_row(l).is_some())?;
+    if body.iter().skip(at + 1).any(|l| cursor_row(l).is_some()) {
+        return None;
+    }
+    let first = cursor_row(body[at])?;
+    let mark = MARKS.iter().find(|(m, _)| first.starts_with(m));
+    let mut text: String = match mark {
+        Some((m, _)) => first[m.len()..].to_string(),
+        None => first.to_string(),
+    };
+    // A wrapped row goes on below it, further in than any row starts ("  ○ …").
+    for l in &body[at + 1..] {
+        if mark.is_none() || l.len() - l.trim_start().len() < 5 || l.trim().is_empty() {
+            break;
+        }
+        text.push_str(l);
+    }
+    Some(OmpRow { text: bare(&text), mark: mark.map(|(_, m)| *m) })
+}
+
+/// The cursor on the label row of a text field or a dropdown (a row with no mark, not "Submit"): the label, and the row
+/// under it with the field's bar `│` taken off, which holds the text typed or `‹ value ›  k/n`. An empty field draws the
+/// bar alone, which the frame strips with the scrollbar: its value is "". A row under it that is no bar: None.
+pub fn omp_field(screen: &str) -> Option<(String, String)> {
+    let body = ask_body(screen)?;
+    let at = body.iter().position(|l| cursor_row(l).is_some())?;
+    if body.iter().skip(at + 1).any(|l| cursor_row(l).is_some()) {
+        return None;
+    }
+    let first = cursor_row(body[at])?;
+    let label = bare(first);
+    if MARKS.iter().any(|(m, _)| first.starts_with(m)) || label == "Submit" {
+        return None;
+    }
+    let under = body.get(at + 1)?.trim();
+    let value = if under.is_empty() { "" } else { under.strip_prefix(['│', '|'])?.trim() };
+    Some((label, value.to_string()))
+}
+
+/// Which option a dropdown's value row (`‹ green ›  2/3`) shows, as an index: its position says `k/n` of this many
+/// options and its text is the text of option `k`. A label cut with "…" is not.
+fn dropdown(value: &str, options: &[QOption]) -> Option<usize> {
+    let (label, position) = value.strip_prefix('‹')?.rsplit_once('›')?;
+    let (k, n) = position.trim().split_once('/')?;
+    let (k, n): (usize, usize) = (k.parse().ok()?, n.parse().ok()?);
+    (n == options.len() && (1..=n).contains(&k) && bare(label) == bare(&options[k - 1].label)).then_some(k - 1)
+}
+
+/// The most a text answer may be: the box shows it on one row, and the answer is checked by reading it back.
+const TEXT_MAX: usize = 60;
 
 /// What cannot be answered with keys, said before any key goes out.
 fn omp_check(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Result<(), HerdrError> {
@@ -401,6 +523,12 @@ fn omp_check(q: &QuestionRequest, answers: &[QuestionAnswer]) -> Result<(), Herd
         }
         if other_text(a).is_some_and(|t| t.chars().any(|c| is_newline(c) || is_control(c))) {
             return Err(unsupported(format!("question {n}: a line break or control character in the text")));
+        }
+        if x.control == Control::Select && other_text(a).is_some() {
+            return Err(unsupported(format!("question {n}: a dropdown has no row for your own answer")));
+        }
+        if x.control == Control::Text && other_text(a).is_some_and(|t| t.chars().count() > TEXT_MAX) {
+            return Err(unsupported(format!("question {n}: more than {TEXT_MAX} characters")));
         }
         // Two alike next to each other: a key that did nothing could not be told from one that moved.
         if x.options.windows(2).any(|w| bare(&w[0].label) == bare(&w[1].label)) {
@@ -424,8 +552,26 @@ pub(super) fn omp_answer<S: PaneScreen + ?Sized>(
     let row_is = |s: &str, text: &str, mark: Option<(bool, bool)>| omp_row(s).is_some_and(|r| r.text == text && r.mark == mark);
     // The row of option `text` of a question, whatever its mark.
     let on_row = |s: &str, text: &str, multi: bool| omp_row(s).is_some_and(|r| r.text == text && r.mark.is_some_and(|m| m.0 == multi));
-    let first = (bare(&q.questions[0].options[0].label), q.questions[0].multi_select);
-    let known: BTreeSet<String> = q.questions.iter().flat_map(|x| x.options.iter().map(|o| bare(&o.label))).collect();
+    // The value row of field `x` while the cursor is on its label (omp adds a star to a required one's). A dropdown with
+    // no label of its own has the cursor alone on that row: it is `x` when the row under it shows `x`'s options.
+    let field_at = |s: &str, x: &Question| {
+        let label = bare(&x.text);
+        let alone = |l: &str, v: &str| x.control == Control::Select && matches!(l, "" | "*") && dropdown(v, &x.options).is_some();
+        omp_field(s).filter(|(l, v)| *l == label || *l == format!("{label}*") || alone(l, v)).map(|(_, v)| v)
+    };
+    let shown = |s: &str, x: &Question| field_at(s, x).and_then(|v| dropdown(&v, &x.options));
+    let first = &q.questions[0];
+    let at_first = |s: &str| match first.control {
+        Control::Choice => on_row(s, &bare(&first.options[0].label), first.multi_select),
+        _ => field_at(s, first).is_some(),
+    };
+    let mut known: BTreeSet<String> = q.questions.iter().filter(|x| x.control == Control::Choice).flat_map(|x| x.options.iter().map(|o| bare(&o.label))).collect();
+    for x in q.questions.iter().filter(|x| x.control != Control::Choice) {
+        known.extend([bare(&x.text), format!("{}*", bare(&x.text))]);
+        if x.control == Control::Select {
+            known.extend([String::new(), "*".to_string()]);
+        }
+    }
     let ours = |s: &str| omp_row(s).is_some_and(|r| known.contains(&r.text) || r.text.starts_with("Other:") || r.text == "Submit");
     if !ours(&screen.visible_text(pane_id)?) {
         return Err(not_on_screen());
@@ -434,13 +580,53 @@ pub(super) fn omp_answer<S: PaneScreen + ?Sized>(
     let up = |n: usize| vec!["Up".to_string(); n];
     // To the first row: "Up" there does nothing, and changes no answer anywhere. The keys that are left prove it:
     // the row is the first one, and one more "Up" leaves it so.
-    let rows: usize = q.questions.iter().map(|x| x.options.len() + 1).sum::<usize>() + 1;
+    let rows: usize = q.questions.iter().map(|x| if x.control == Control::Choice { x.options.len() + 1 } else { 1 }).sum::<usize>() + 1;
     answer_keys(screen, &up(rows), gate, pane_id, &ours, &mut sent)?;
-    let at_first = |s: &str| on_row(s, &first.0, first.1);
     if !wait_screen(screen, pane_id, 1500, at_first)? {
         return Err(stuck("the first question"));
     }
     for (x, a) in q.questions.iter().zip(answers) {
+        if x.control != Control::Choice {
+            if !wait_screen(screen, pane_id, 2000, |s| field_at(s, x).is_some())? {
+                return Err(stuck(x.text.clone()));
+            }
+            if x.control == Control::Text {
+                // Typing adds to what is there: the field must be empty, as the walk found it.
+                let text = other_text(a).unwrap_or_default();
+                let empty = |s: &str| field_at(s, x).as_deref() == Some("");
+                if !empty(&screen.visible_text(pane_id)?) {
+                    return Err(stuck(format!("{}: it already has text", x.text)));
+                }
+                answer_gated(screen, gate, pane_id, &empty, sent)?;
+                screen.send_keys(text.as_bytes(), pane_id)?; // typed as is: no Enter
+                sent = true;
+                let typed = bare(&text);
+                if !wait_screen(screen, pane_id, 3000, |s| field_at(s, x).is_some_and(|v| bare(&v) == typed))? {
+                    return Err(stuck("your own answer"));
+                }
+            } else {
+                // ← and → change the dropdown's value one option at a time, each read back before the next.
+                let want = a.picks[0];
+                for _ in 0..=x.options.len() {
+                    let Some(now) = shown(&screen.visible_text(pane_id)?, x) else { return Err(stuck(x.text.clone())) };
+                    if now == want {
+                        break;
+                    }
+                    let key = if want > now { "Right" } else { "Left" };
+                    answer_keys(screen, &[key.to_string()], gate, pane_id, &|s| shown(s, x) == Some(now), &mut sent)?;
+                    if !wait_screen(screen, pane_id, 2000, |s| shown(s, x).is_some_and(|k| k != now))? {
+                        return Err(stuck(x.options[want].label.clone()));
+                    }
+                }
+                if shown(&screen.visible_text(pane_id)?, x) != Some(want) {
+                    return Err(stuck(x.options[want].label.clone()));
+                }
+            }
+            // On to the next field, from this one with this value.
+            let value = field_at(&screen.visible_text(pane_id)?, x);
+            answer_keys(screen, &["Down".to_string()], gate, pane_id, &|s| field_at(s, x) == value, &mut sent)?;
+            continue;
+        }
         let other = other_text(a);
         for (i, o) in x.options.iter().enumerate() {
             let text = bare(&o.label);
