@@ -426,7 +426,8 @@ pub fn run(argv: &[String]) -> String {
                 }
                 "status" => {
                     let env = herdr_core::hc::session::process_env();
-                    status::run(&kind, log, &status::default_settings(&env), &mut r.out, SystemTime::now());
+                    let screen = (kind == "omp").then(|| client.visible_text(&found.pane.id).ok()).flatten();
+                    status::run_with(&kind, log, &status::default_settings(&env), screen.as_deref(), &mut r.out, SystemTime::now());
                     return r.finish(true);
                 }
                 "queue" => {
