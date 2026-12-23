@@ -1,0 +1,120 @@
+                                                                                                                                                                                                       │
+                                                                 Tip: Drop the word `ultrathink` in your message for harder multi-step                                                                 │
+                                                                             reasoning — watch it glow rainbow as you type                                                                             │
+                                                                                                                                                                                                       │
+ Connected to MCP servers: jcodemunch, jdocmunch, slack, executor, seer-share.                                                                                                                         │
+                                                                                                                                                                                                       │
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Run the shell command: echo hi   (use the bash tool, nothing else)</hc>                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:02:10  bash Running shell command echo hi — Tool call denied by user: bash 18.9s                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:02:10   61K   75   1.8s   34.0/s                                                                                                                                                    ┃
+                                                                                                                                                                                                       ┃
+ The bash tool is denying the call — you've disallowed it in this session. Would you like me to use a different approach, or should I just report that the command could not run?                      ┃
+  27.9s · 61K tok · $0.13 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:02:31   104   44   61K   3.3s   11.4/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Run the shell command: echo hi   (use the bash tool, nothing else)</hc>                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:03:06  bash Running shell command echo hi 25.6s                                                                                                                                                    ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:06   83   74   61K   1.5s   41.1/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+ Done.                                                                                                                                                                                                 ┃
+  28.2s · 253 tok · $0.01 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:34   91   5   61K   0.6s   7.6/s                                                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+  Injecting rule: judge-unproven-done-claim                                                                                                                                                          ┃
+                                                                                                                                                                                                       ┃
+ A completion claim needs its evidence in the same reply: name the check that would fail if the change broke, and quote what it returned. If no check ran and one read-only command would settle it,   ┃
+ run that command before replying instead of reporting a gap. Say "not verified" and name the gap only when closing it needs a write, a long run, or the user (`skill://evidence-bar`).                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ You're right—I need to show the evidence.                                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+ The command ran and returned:                                                                                                                                                                         ┃
+                                                                                                                                                                                                       ┃
+```                                                                                                                                                                                                    ┃
+hi                                                                                                                                                                                                     ┃
+```                                                                                                                                                                                                    ┃
+                                                                                                                                                                                                       ┃
+ That's the verification: echo hi executed and printed hi to stdout.                                                                                                                                   ┃
+  31.3s · 253 tok · $0.01 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:36   207   46   61K   1.3s   25.0/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Run the shell command: echo hi2 (bash tool only)</hc>                                                                                                                                  ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:03:44  bash Running shell command echo hi2 — Tool call denied by user: bash 8.3s                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:44   32   76   61K   0.5s   96.9/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+ Bash tool is denied. Cannot run the command.                                                                                                                                                          ┃
+  10.3s · 228 tok · $0.01 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:53   106   14   61K   1.0s   12.2/s                                                                                                                                             ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Run the shell command: echo hi3 (bash tool only)</hc>                                                                                                                                  ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:03:59  bash Running shell command echo hi3 — Tool call denied by user: bash 13.5s                                                                                                                  ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:03:59   32   76   61K   1.8s   37.2/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+ Bash tool is denied. Cannot run the command.                                                                                                                                                          ┃
+  17.2s · 228 tok · $0.01 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:04:14   106   14   61K   1.5s   9.1/s                                                                                                                                              ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Call the ask tool once, with html exactly: <form><fieldset><legend>Which color?</legend><label><input type="radio" name="color" value="r"> Red</label><label><input type="radio"       ┃
+ name="color" value="g"> Green</label><label><input type="radio" name="color" value="b"> Blue</label></fieldset></form>  Do nothing else.</hc>                                                         ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:04:25  ask Asking which color 14.8s                                                                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:04:25   127   145   61K   0.5s   123.7/s                                                                                                                                           ┃
+                                                                                                                                                                                                       ┃
+  16.5s · 448 tok · $0.01 this turn                                                                                                                                                                   ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:04:41   174   2   62K   4.3/s                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ Green was selected.                                                                                                                                                                                   ┃
+  17.9s · 61 tok · $0.01 this turn                                                                                                                                                                    ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:04:41   54   7   62K   1.3s   5.1/s                                                                                                                                                ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+ <hc from="t4n">Call the ask tool once, with html exactly: <form><fieldset><legend>Which toppings?</legend><label><input type="checkbox" name="top" value="c"> Cheese</label><label><input             ┃
+ type="checkbox" name="top" value="o"> Olives</label><label><input type="checkbox" name="top" value="m"> Mushrooms</label></fieldset></form>  Do nothing else.</hc>                                    ┃
+                                                                                                                                                                                                       ┃
+                                                                                                                                                                                                       ┃
+07:04:49  ask Asking which toppings 10s                                                                                                                                                               ┃
+                                                                                                                                                                                                       ┃
+ 2026-12-23 07:04:49   116   154   62K   0.6s   127.8/s                                                                                                                                           ┃
+╭─ Ask ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Which toppings?                                                                                                                                                                                      │
+│ ❯ ☐ Cheese                                                                                                                                                                                           │
+│   ☐ Olives                                                                                                                                                                                           │
+│   ☐ Mushrooms                                                                                                                                                                                        │
+│   ☐ Other: type your own                                                                                                                                                                             │
+│                                                                                                                                                                                                      │
+│   Submit                                                                                                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  󱊷 Asking which toppings
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  12s ·  Haiku 4.5  ·  fbscratch.ELDrsR ·  31.0%/200K 󰁨 · 󰙺 0.22 0.00 cr +  1.25

@@ -1129,3 +1129,16 @@ fn omp_answer_keys() {
     let stopped = respond_if_open(&f, "w1:p1", &p, false, "omp", true, None, Some(&gate(budget(2))));
     assert!(stopped == Err(HerdrError::KeyGateStopSent) && f.sent() == ["Down"], "{stopped:?} {:?}", f.sent());
 }
+
+/// Captured from a live omp 19.8.11 (`--approval-mode always-ask`, Nerd Font preset, `hc read`).
+#[test]
+fn omp_live_19_8_11_panel() {
+    let live = include_str!("../../tests/fixtures/omp/omp-approval-19.8.11-nerd-live.txt");
+    let b = omp_box(live).expect("the live panel");
+    assert_eq!((b.tool.as_str(), b.command.as_str(), b.cursor), ("bash", "echo hi", Some(0)));
+    assert_eq!(b.choices, ["Approve", "Approve bash for this session", "Deny"]);
+    assert_eq!((omp_key(&b, true).as_deref(), omp_key(&b, false).as_deref()), (Some("ctrl+q"), Some("Escape")));
+    // With text in the composer omp draws "Deny and send message" and another hint: no card, no key.
+    let draft = include_str!("../../tests/fixtures/omp/omp-approval-19.8.11-nerd-live-draft.txt");
+    assert!(omp_box(draft).is_none() && !screen_shows_prompt(draft));
+}

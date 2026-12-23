@@ -289,3 +289,16 @@ fn the_row_with_the_cursor_in_every_symbol_preset() {
     assert_eq!((r.text.as_str(), r.mark), ("Other:manualsetup—Configurebyhand.", Some((false, true))));
     assert_eq!(omp_row(include_str!("fixtures/omp/omp-approval-18.13.2-unicode-wide.txt")), None, "an approval is no form");
 }
+
+/// Captured from a live omp 19.8.11 (Nerd Font preset, `hc read`), with the call omp logged for each.
+#[test]
+fn live_omp_19_8_11_forms() {
+    let radio = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-radio.txt");
+    let r = omp_row(radio).unwrap();
+    assert_eq!((r.text.as_str(), r.mark), ("Red", Some((false, false))));
+    let q = ask(r#"<form><fieldset><legend>Which color?</legend><label><input type="radio" name="color" value="r"> Red</label><label><input type="radio" name="color" value="g"> Green</label><label><input type="radio" name="color" value="b"> Blue</label></fieldset></form>"#).unwrap();
+    assert_eq!(q.questions[0].options.len(), 3);
+    let boxes = include_str!("fixtures/omp/omp-form-19.8.11-nerd-live-checkbox.txt");
+    let r = omp_row(boxes).unwrap();
+    assert_eq!((r.text.as_str(), r.mark), ("Cheese", Some((true, false))));
+}
