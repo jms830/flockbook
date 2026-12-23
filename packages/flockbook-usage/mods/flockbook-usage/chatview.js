@@ -69,6 +69,8 @@ export function openNative(pane, tab) {
   if (why) { notify({ title: "Native view not opened", body: why, level: "info", timeout: 4000 }); return false; }
   // The chat covers the tab's terminals: show them, so the native view that replaces this one is seen.
   if (tab) chooseChatView(tab, false);
+  // A split tab's paired chat has this terminal folded under it: it goes first, or its pane would be left over.
+  closeChatPane(pane.terminal);
   openOverlay({ mod: NATIVE_MOD, kind: "dialog", modal: true, width: 360, height: 120, props: { switchTab: pane.tab, pane: pane.pane } });
   return true;
 }
@@ -102,6 +104,8 @@ export function openChatPane(terminal) {
 export function closeChatPane(terminal) {
   const chat = chatPane(terminal);
   if (!chat) return;
+  // Forgotten, so a later chat for this terminal (or for the session that replaces it) starts fresh.
+  for (const key of [KEY_PAIRS, KEY_PAIRED]) { const kept = { ...(shared(key) ?? {}) }; delete kept[terminal]; setShared(key, kept); }
   run("pane.focus", { terminal });
   run("pane.close", { pane: chat.pane });
 }

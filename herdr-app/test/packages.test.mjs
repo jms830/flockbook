@@ -288,6 +288,41 @@ test("Flockbook Chat header: no Native choice without omp-native installed, or f
   assert.match(nativeRefusal(fake.panes[0]), /only for omp|for omp sessions/);
 });
 
+// A split tab: the left omp has its chat paired over it (the terminal folded under), a second omp sits on the right.
+const pairedTab = async (status) => {
+  const { nativeReady, resetNative } = await import(`${CHAT}chatview.js`);
+  resetNative(); fake.readText = async () => "{}"; nativeReady(); await new Promise((r) => setTimeout(r, 0));
+  const omp = { key: "omp" };
+  fake.layout = chatStack("main");
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb1", name: "tb1", active: true }] })];
+  fake.panes = [{ pane: "pc", tab: "tb1", mod: "flockbook-chat" }, { pane: "p1", tab: "tb1", terminal: "a1", status, program: omp },
+    { pane: "p2", tab: "tb1", terminal: "a2", status: "idle", program: omp }];
+  fake.shared["flockbook.chatview.panes"] = { a1: "pc", a2: "other" };
+  fake.shared["flockbook.chatview.paired"] = { a1: "111", a2: "222" };
+  return fake.panes[1];
+};
+
+test("Native from a paired chat in a split tab: the chat closes first and its pairing is forgotten, the other pane's stays", async () => {
+  const { openNative } = await import(`${CHAT}chatview.js`);
+  const its = await pairedTab("idle");
+  assert.equal(openNative(its, { id: "tb1" }), true);
+  assert.deepEqual(ran("pane.close"), [{ pane: "pc" }], "only the chat pane closes: no terminal, no other pane");
+  assert.deepEqual(fake.shared["flockbook.chatview.panes"], { a2: "other" });
+  assert.deepEqual(fake.shared["flockbook.chatview.paired"], { a2: "222" });
+  assert.deepEqual(log.overlays.at(-1).props, { switchTab: "tb1", pane: "p1" }, "the switch is for the left terminal's own pane");
+  assert.equal(log.overlays.length, 1);
+});
+
+test("Native from a paired chat refuses a working omp and leaves the chat, its pairing and the layout alone", async () => {
+  const { openNative } = await import(`${CHAT}chatview.js`);
+  const its = await pairedTab("working");
+  assert.equal(openNative(its, { id: "tb1" }), false);
+  assert.match(log.notify.at(-1).body, /working/);
+  assert.equal(ran("pane.close").length, 0);
+  assert.deepEqual(fake.shared["flockbook.chatview.panes"], { a1: "pc", a2: "other" });
+  assert.equal(log.overlays.length, 0);
+});
+
 // Two agents side by side, and Herdr's part of pane.split, pane.swap and pane.close.
 const splitTab = () => {
   fake.layout = chatStack("main");
