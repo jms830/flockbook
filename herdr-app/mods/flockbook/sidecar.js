@@ -127,8 +127,12 @@ export const interrupt = (terminal, seen = null) => call("interrupt", ["--termin
   ...(seen?.agent ? ["--expect-kind", seen.agent] : []), ...(seen?.path ? ["--expect-path", seen.path] : []), "--cache", cachePath()]);
 // The agent's own queue: messages it has not taken yet (docs/protocol.md, queued). Reads only.
 export const queue = (terminal) => call("queue", ["--terminal", terminal, "--cache", cachePath()]);
-// omp's saved answer to a `/btw <question>` sent at or after `since` (ms). Reads only; Rust helper (hasCommand("btw")).
-export const btw = (terminal, question, since) => call("btw", ["--terminal", terminal, "--q", question, "--since", String(since), "--cache", cachePath()]);
+// omp's saved answer to a `/btw <question>`, newer than `after` (the `created` of an earlier answer, from omp's own
+// clock; 0: any). Reads only; Rust helper (hasCommand("btw")).
+export const btw = (terminal, question, after = 0) => call("btw", ["--terminal", terminal, "--q", question, "--after", String(after), "--cache", cachePath()]);
+// "Close in terminal": one Escape, only if that question's /btw overlay is on omp's screen now. `seen`: as for send.
+export const btwClose = (terminal, question, seen = null) => call("btw", ["--terminal", terminal, "--q", question, "--close",
+  ...(seen?.agent ? ["--expect-kind", seen.agent] : []), ...(seen?.path ? ["--expect-path", seen.path] : []), "--cache", cachePath()]);
 
 // The sidecar's "changed" reply when another agent took the pane: nothing was sent.
 export const AGENT_CHANGED = "Another agent is in this pane now. Nothing was sent.";

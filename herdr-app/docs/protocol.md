@@ -51,7 +51,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `answer` | `--terminal <addr> --request <id> --answers <json>` `[--cache <file>]` | `done` |
 | `send` | `--terminal <addr> --text <s>` `[--file <path>]…` `[--expect-kind <agent>]` `[--expect-path <log>]` `[--cache <file>]` | `done` (`changed` when the terminal now runs another agent or conversation than the expected one; nothing is sent. Its message says "new conversation" when the same agent process wrote the expected log, e.g. after `/clear`. With `--cache` the log is looked up again and written to the cache, so the next `feed` reads it) |
 | `interrupt` | `--terminal <addr>` `[--expect-kind <agent>]` `[--expect-path <log>]` `[--cache <file>]` (Rust sidecar only) | `done`: `sent`, `not-working`, `unsupported`, `changed`, `no-identity`, `unconfirmed` or `failed`. Presses Escape once, for Claude Code, Codex, pi and omp, and only while the agent works (read again right before the key) |
-| `btw` | `--terminal <addr> --q <question> --since <ms>` `[--cache <file>]` (Rust sidecar only) | `btw`: `found` false until omp saved the side question; then `status` (omp's: `running`, `complete`, `error`, …), `answer`, `error`. Reads omp's `btw-history` entry of the shown session; nothing goes to the agent |
+| `btw` | `--terminal <addr> --q <question>` `[--after <created>]` `[--cache <file>]`; or `--close` `[--expect-kind <agent>]` `[--expect-path <log>]` (Rust sidecar only) | Without `--close`, `btw`: `found` false until omp saved the side question with a `created` greater than `--after` (omp's own clock, from an earlier call; 0 asks for any); then `created`, `status` (omp's: `running`, `complete`, `error`, …), `answer`, `error`. Reads omp's `btw-history` entry of the shown session; nothing goes to the agent. With `--close`, `done`: `sent` (one Escape), `not-open` (that question's overlay is not on omp's screen; nothing sent), `changed`, `unsupported`, `no-identity`, `unconfirmed` or `failed` |
 | `queue` | `--terminal <addr>` `[--cache <file>]` (Rust sidecar only; `serve` and other machines) | `queued` |
 | `commands` | `--terminal <addr>` `[--cache <file>]` (Rust sidecar only) | `commands` |
 | `glance` | `[--cache <file>]` (Rust sidecar only) | one `glance` per agent on this machine |
@@ -71,7 +71,7 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `update-check` | `--home <herdr-app home>` `[--dismiss <x.y.z>]` (Rust sidecar only) | `update` |
 | `phone status` / `on` / `off` | `--home <herdr-app home>` (Rust sidecar only) | `phone` |
 
-`card`, `commands`, `glance`, `resources` and `open-check` only read; `picture` reads the log and writes only in its `--dir`. `approve`, `answer` and `interrupt` send keys to the agent; the mod runs them only when the
+`card`, `commands`, `glance`, `resources` and `open-check` only read; `picture` reads the log and writes only in its `--dir`. `btw` only reads, except with `--close`. `approve`, `answer`, `interrupt` and `btw --close` send keys to the agent; the mod runs them only when the
 owner presses a button or a key, never on a timer. `send` types a message and presses Enter.
 
 `<addr>` is the herdr-core terminal address (`t7`). The pane id form (`hc:t7`) also works.

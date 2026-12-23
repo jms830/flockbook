@@ -116,7 +116,8 @@ export class ChatView {
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
     this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
     this.btw = new Btw();
-    this.composer.onSent = (address, text, at) => { this.btw.sent(address, text, this.feeds.get(address)?.agent, at); if (address === this.address) this.lastPoll = 0; };
+    this.composer.before = (address, text) => this.btw.before(address, text, this.feeds.get(address)?.agent);
+    this.composer.onSent = (address, text, after) => { this.btw.sent(address, text, this.feeds.get(address)?.agent, after); if (address === this.address) this.lastPoll = 0; };
     this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
     this.top = {}; if (!alone) startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
@@ -678,7 +679,8 @@ export class ChatView {
   onTheWay(t) {
     const items = this.composer.outbox.of(this.address), a = this.btw.of(this.address);
     const col = (el) => h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(el));
-    return items.length || a ? v_flex().w_full().child(a ? col(btwView(a, t)) : div()).child(items.length ? col(outboxView(items, t, this.colWidth())) : div()) : null;
+    return items.length || a ? v_flex().w_full().when(Boolean(a), (el) => el.child(col(btwView(a, t, (cx) => cx.spawn((cx) => this.btw.close(cx, this.address, this.composer.seen?.(this.address)))))))
+      .when(items.length > 0, (el) => el.child(col(outboxView(items, t, this.colWidth())))) : null;
   }
 
   // On its own with no agent: the agents to read, one row each; a click binds this tab to it. Its agent gone:

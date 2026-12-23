@@ -533,8 +533,8 @@ export class Composer {
     this.onSend?.(a, cx);
     b.setText(""); b.files = [];
     cx.notify();
-    const started = Date.now();
     try {
+      const base = await this.before?.(a, text);
       const r = await sidecar.send(a, withFiles(text, files), files, this.seen?.(a) ?? null);
       const done = r.lines.find((l) => l.type === "done");
       const moved = sidecar.agentChanged(done), fresh = sidecar.newConversation(done);
@@ -552,7 +552,7 @@ export class Composer {
         const path = this.address !== a ? this.keptPath.get(a) : null;
         if (path) { const d = this.drafts.get(a); this.kept.set(path, d?.text ?? "", d?.files ?? []); }
         if (done.result === "unconfirmed") this.note = { text: "Sent. The agent did not confirm it yet.", bad: false };
-        this.onSent?.(a, text, started);
+        this.onSent?.(a, text, base);
       }
     } finally { this.sending = false; cx.notify(); }
   }

@@ -133,35 +133,64 @@ test("a message that did not go out is back in the box, not under the list", asy
   assert.equal(v.composer.input.value(), "hello");
   assert.equal(byId(v.render(cx), "outbox"), null);
 });
-test("/btw to omp: the chat shows omp's saved answer under the list; another message takes it away; other agents are not asked", async () => {
+test("/btw to omp: the answer shows under the list only if omp saved it after the send; Close in terminal is a click, never a timer", async () => {
   answers.version = () => [{ type: "version", commands: ["feed", "send", "queue", "btw"] }];
   answers.feed = () => [{ type: "log", agent: "omp", path: "/l/a.jsonl", start: 0, size: 10, cursor: "2.x" }, { type: "splice", at: 0, count: rows.length }, ...rows];
-  let saved = { type: "btw", found: false };
-  answers.btw = () => [saved];
+  // omp's saved answers (its own `created` stamps), and what the helper's `btw` says of them.
+  const saved = [{ q: "what is 2+2", created: 100, status: "complete", answer: "old" }];
+  let closed = { type: "done", result: "sent" };
+  answers.btw = (args) => {
+    if (args.includes("--close")) return [closed];
+    const q = args[args.indexOf("--q") + 1], after = Number(args[args.indexOf("--after") + 1]);
+    const e = saved.filter((s) => s.q === q && s.created > after).sort((a, b) => b.created - a.created)[0];
+    return [e ? { type: "btw", found: true, created: e.created, status: e.status, answer: e.answer, error: null } : { type: "btw", found: false }];
+  };
   const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
   v.tick(cx); await cx.settle();
   v.render(cx); v.composer.input.set_value("/btw what is 2+2");
   await v.composer.submit(cx);
   assert.equal(ran("send")[0][4], "/btw what is 2+2");
+  const arg = (a, k) => a[a.indexOf(k) + 1];
+  assert.deepEqual(ran("btw").map((a) => arg(a, "--after")), ["0"], "the baseline is asked before the send: no clock of the app");
+  assert.ok(!ran("btw").some((a) => a.includes("--since")));
   assert.match(textOf(byId(v.render(cx), "btw")), /\/btw what is 2\+2.*Waiting for omp's answer/s);
   const look = async () => { v.btw.of("t1").askedAt = 0; v.tick(cx); await cx.settle(); };
   await look();
-  saved = { type: "btw", found: true, status: "running", answer: "" };
+  assert.equal(arg(ran("btw").at(-1), "--after"), "100", "newer than the answer omp had before");
+  assert.match(textOf(byId(v.render(cx), "btw")), /Waiting/, "the same question's earlier answer is not this one");
+  saved.push({ q: "what is 2+2", created: 200, status: "running", answer: "" });
   await look();
   assert.match(textOf(byId(v.render(cx), "btw")), /Waiting/, "still running: no answer yet");
-  saved = { type: "btw", found: true, status: "complete", answer: "4" };
+  saved[1] = { q: "what is 2+2", created: 200, status: "complete", answer: "4" };
   await look();
-  assert.match(textOf(byId(v.render(cx), "btw")), /\/btw what is 2\+2.*4$/s);
-  const q = ran("btw").at(-1);
-  assert.deepEqual([q[2], q[q.indexOf("--q") + 1]], ["t1", "what is 2+2"]);
-  assert.ok(Number(q[q.indexOf("--since") + 1]) > 0);
+  assert.match(textOf(byId(v.render(cx), "btw")), /\/btw what is 2\+2.*4.*Close in terminal/s);
+  assert.doesNotMatch(textOf(byId(v.render(cx), "btw")), /old/);
+  // Keys only on the click.
+  await look(); await look();
+  assert.equal(ran("btw").filter((a) => a.includes("--close")).length, 0);
+  byId(v.render(cx), "btw-close")._h.on_click({}, cx); await cx.settle();
+  const c = ran("btw").filter((a) => a.includes("--close"));
+  assert.equal(c.length, 1);
+  assert.deepEqual([arg(c[0], "--q"), arg(c[0], "--expect-kind"), arg(c[0], "--expect-path")], ["what is 2+2", "omp", "/l/a.jsonl"]);
+  assert.match(textOf(byId(v.render(cx), "btw")), /Closed in the terminal\./);
+  assert.equal(byId(v.render(cx), "btw-close"), null, "nothing left to close");
+  // Closed there already: the helper sent nothing and the row says so.
+  v.render(cx); v.composer.input.set_value("/btw what is 2+2"); await v.composer.submit(cx);
+  saved.push({ q: "what is 2+2", created: 300, status: "complete", answer: "4 again" });
+  closed = { type: "done", result: "not-open", message: "The /btw answer is already closed in the terminal." };
+  await look();
+  assert.equal(arg(ran("btw").filter((a) => !a.includes("--close")).at(-1), "--after"), "200", "the second ask starts from the answer before it");
+  byId(v.render(cx), "btw-close")._h.on_click({}, cx); await cx.settle();
+  assert.match(textOf(byId(v.render(cx), "btw")), /4 again.*Already closed in the terminal\./s);
   v.render(cx); v.composer.input.set_value("thanks"); await v.composer.submit(cx);
   assert.equal(byId(v.render(cx), "btw"), null);
   // A /btw to another agent kind is not looked for.
+  const n = ran("btw").length;
   answers.feed = () => [{ type: "log", agent: "claude", path: "/l/a.jsonl", start: 0, size: 10, cursor: "2.y" }, { type: "splice", at: 0, count: rows.length }, ...rows];
   const w = new ChatView(cx); await cx.settle(); w.tick(cx); await cx.settle();
   w.render(cx); w.composer.input.set_value("/btw hello"); await w.composer.submit(cx);
   assert.equal(byId(w.render(cx), "btw"), null);
+  assert.equal(ran("btw").length, n);
 });
 test("outbox: the same text again is a new message; two of them take two rows; it never stays for good", () => {
   const o = new Outbox(), old = [user("a", "go on")];

@@ -373,7 +373,7 @@ pub fn run(argv: &[String]) -> String {
                 Ok(None) => {}
             }
             // A send looks the log up again: the chat's log may be a conversation the agent left (`/clear`).
-            let (found, was, client, live) = match find(&terminal, cache_url, cmd == "send" || cmd == "interrupt") {
+            let (found, was, client, live) = match find(&terminal, cache_url, cmd == "send" || cmd == "interrupt" || (cmd == "btw" && args.iter().any(|a| a == "--close"))) {
                 Ok(x) => x,
                 Err((code, message)) => return r.fail(code, &message),
             };
@@ -415,9 +415,15 @@ pub fn run(argv: &[String]) -> String {
                     };
                 }
                 "btw" => {
-                    // Reads only: what omp saved for `--q` asked at or after `--since` (ms). No log: nothing found yet.
-                    let (Some(q), Some(since)) = (opt("--q").filter(|q| !q.trim().is_empty()), opt("--since").and_then(|s| s.parse().ok())) else { return r.fail("usage", "btw needs --q <question> and --since <ms>") };
-                    r.out.emit_value(log.map(|l| crate::btw::read(l, &q, since)).unwrap_or_else(|| json!({"type": "btw", "found": false})));
+                    let Some(q) = opt("--q").filter(|q| !q.trim().is_empty()) else { return r.fail("usage", "btw needs --q <question>") };
+                    // `--close`: the click on "Close in terminal" (keys). Else reads only: what omp saved for `--q`, newer
+                    // than `--after` (the `created` an earlier call gave). No log: nothing found yet.
+                    if has("--close") {
+                        r.out.emit(&crate::btw::close(&found.pane, &client, log, &q, opt("--expect-kind").as_deref(), opt("--expect-path").as_deref()));
+                        return r.finish(true);
+                    }
+                    let after = opt("--after").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    r.out.emit_value(log.map(|l| crate::btw::read(l, &q, after)).unwrap_or_else(|| json!({"type": "btw", "found": false})));
                     return r.finish(true);
                 }
                 "commands" => {
