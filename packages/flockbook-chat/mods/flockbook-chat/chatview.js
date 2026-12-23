@@ -44,7 +44,10 @@ export function chooseChatView(tab, chat) {
 const MOD = "flockbook-chat";
 // Terminal address → the id of its chat pane.
 export const KEY_PAIRS = "flockbook.chatview.panes";
+// Terminal address → the `pair` prop of that chat pane: Herdr keeps a pane's props, so a chat knows it was paired before.
+export const KEY_PAIRED = "flockbook.chatview.paired";
 const OPEN_SHARE = 0.55;   // of the chat's height, for a terminal that needs you
+const FRESH_MS = 30_000;   // a chat this new still has to be put in its place
 const CALM_MS = 800;       // answered this long before the terminal folds again
 const FAR = 10_000;        // px: Herdr stops the border at the pane's smallest height
 
@@ -59,7 +62,7 @@ export const chatPaneAgent = (pane) => Object.keys(pairs()).find((t) => pairs()[
 
 export function openChatPane(terminal) {
   const its = paneOf(terminal);
-  if (its && !chatPane(terminal)) run("pane.split", { direction: "down", pane: its.pane, mod: MOD, props: { view: "chat", agent: terminal, pair: true } });
+  if (its && !chatPane(terminal)) run("pane.split", { direction: "down", pane: its.pane, mod: MOD, props: { view: "chat", agent: terminal, pair: String(Date.now()) } });
 }
 export function closeChatPane(terminal) {
   const chat = chatPane(terminal);
@@ -70,20 +73,26 @@ export function closeChatPane(terminal) {
 
 // Run by the chat pane itself, a step at a time: Herdr answers each command with the next panes().
 export class PairedPane {
-  constructor(terminal) { this.terminal = terminal; this.state = "new"; }
+  constructor(terminal, key) {
+    this.terminal = terminal; this.key = key;
+    // Opened a while ago, by the time in its key: not a new chat either, also when Herdr lost what mods share. It then
+    // shows its agent where it is, and moves no pane.
+    this.state = (shared(KEY_PAIRED) ?? {})[terminal] === key || !(Date.now() - Number(key) < FRESH_MS) ? "back" : "new";
+  }
 
-  get placed() { return this.state === "folded" || this.state === "open"; }
+  get placed() { return this.state !== "new" && this.state !== "swapped"; }
 
   step(blocked, height) {
     const its = paneOf(this.terminal);
-    // Already paired: Herdr started again. Not known before panes() is filled.
-    if (this.state === "new" && chatPane(this.terminal)) this.state = "folded";
+    // Herdr started again: its panes come a few at a time (another machine's), so wait for this chat's own.
+    if (this.state === "back") { if (its && chatPane(this.terminal)) this.state = "folded"; return; }
     if (this.state === "new") {
       const taken = Object.values(pairs());
       const me = its && panes().find((p) => p.mod === MOD && p.tab === its.tab && !taken.includes(p.pane));
       if (!me) return;
       const live = Object.entries(pairs()).filter(([, id]) => panes().some((p) => p.pane === id));
       setShared(KEY_PAIRS, { ...Object.fromEntries(live), [this.terminal]: me.pane });
+      setShared(KEY_PAIRED, { ...Object.fromEntries(live.map(([t]) => [t, (shared(KEY_PAIRED) ?? {})[t]])), [this.terminal]: this.key });
       run("pane.swap", { pane: its.pane, target: me.pane });
       this.state = "swapped";
       return;

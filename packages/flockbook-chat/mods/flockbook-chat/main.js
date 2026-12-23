@@ -85,7 +85,7 @@ export default class FlockbookChat extends View {
       const view = (cx) => { this.view = new ChatView(cx, { onScreen }); };
       if (!p.pair) { view(cx); return; }
       // Reads only once it is in its place: a launcher that opened it closes meanwhile, and Herdr drops a read then.
-      this.pair = new PairedPane(p.agent);
+      this.pair = new PairedPane(p.agent, p.pair);
       cx?.timer?.every?.(FOLLOW_MS, (cx) => {
         this.pair.step(agents().find((a) => a.address === p.agent)?.status === "blocked", this.height ?? 0);
         if (this.view || !this.pair.placed) return;

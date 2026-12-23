@@ -253,10 +253,12 @@ test("Flockbook Chat in a split tab: the chat takes its agent's pane only, and t
   const { default: Main } = await import(`${CHAT}main.js`);
   const { PairedPane, chatPane } = await import(`${CHAT}chatview.js`);
   splitTab(); key(Main);
-  assert.deepEqual(ran("pane.split"), [{ direction: "down", pane: "p1", mod: "flockbook-chat", props: { view: "chat", agent: "a1", pair: true } }]);
+  const { props, ...split } = ran("pane.split")[0];
+  assert.deepEqual(split, { direction: "down", pane: "p1", mod: "flockbook-chat" });
+  assert.equal(props.agent, "a1"); assert.ok(props.pair, "its own key");
   assert.equal(ran("layout.select").length, 0, "the other pane stays on screen");
   fake.panes.push({ pane: "c1", tab: "tb1", terminal: null, mod: "flockbook-chat" });
-  const pair = new PairedPane("a1");
+  const pair = new PairedPane("a1", props.pair);
   pair.step(false, 0); assert.deepEqual(ran("pane.swap"), [{ pane: "p1", target: "c1" }]);
   pair.step(false, 0); assert.equal(ran("pane.resize").at(-1).direction, "down", "the terminal folds");
   assert.equal(chatPane("a1").pane, "c1");
@@ -268,7 +270,7 @@ test("Flockbook Chat in a split tab: a terminal that needs you opens under its c
   const { PairedPane } = await import(`${CHAT}chatview.js`);
   const real = Date.now; let ahead = 0; Date.now = () => real() + ahead; t.after(() => { Date.now = real; });
   splitTab(); fake.panes.push({ pane: "c1", tab: "tb1", terminal: null, mod: "flockbook-chat" });
-  const pair = new PairedPane("a1"), directions = () => ran("pane.resize").map((r) => r.direction);
+  const pair = new PairedPane("a1", String(Date.now())), directions = () => ran("pane.resize").map((r) => r.direction);
   pair.step(false, 700); pair.step(false, 700);
   pair.step(true, 700); pair.step(true, 300);
   assert.deepEqual(directions(), ["down", "up"], "opened once");
@@ -279,15 +281,31 @@ test("Flockbook Chat in a split tab: a terminal that needs you opens under its c
 });
 
 test("Flockbook Chat in a split tab: after a restart each chat keeps its own agent", async () => {
-  const { PairedPane, chatPane, KEY_PAIRS } = await import(`${CHAT}chatview.js`);
+  const { PairedPane, chatPane, KEY_PAIRED, KEY_PAIRS } = await import(`${CHAT}chatview.js`);
   splitTab(); const all = [...fake.panes, { pane: "c1", tab: "tb1", mod: "flockbook-chat" }, { pane: "c2", tab: "tb1", mod: "flockbook-chat" }];
-  fake.shared[KEY_PAIRS] = { a1: "c1", a2: "c2" };
+  fake.shared[KEY_PAIRS] = { a1: "c1", a2: "c2" }; fake.shared[KEY_PAIRED] = { a1: "k1", a2: "k2" };
   fake.panes = [];   // Herdr fills this after the chats are made
-  const two = new PairedPane("a2"), one = new PairedPane("a1");
+  const two = new PairedPane("a2", "k2"), one = new PairedPane("a1", "k1");
+  two.step(false, 0); one.step(false, 0);
+  fake.panes = all.filter((p) => p.pane !== "c2");   // another machine's come a few at a time
   two.step(false, 0); one.step(false, 0);
   fake.panes = all; two.step(false, 0); one.step(false, 0);
   assert.deepEqual([chatPane("a1").pane, chatPane("a2").pane], ["c1", "c2"]);
   assert.equal(ran("pane.swap").length, 0);
+  assert.ok(two.placed && one.placed);
+  // Closed with its ×, then opened again: a new key, a new pane.
+  fake.panes = [...all.filter((p) => p.pane !== "c1"), { pane: "c3", tab: "tb1", mod: "flockbook-chat" }];
+  new PairedPane("a1", String(Date.now())).step(false, 0);
+  assert.deepEqual([chatPane("a1").pane, chatPane("a2").pane], ["c3", "c2"]);
+});
+
+test("Flockbook Chat in a split tab: a chat from before, with the shared values lost, moves no pane", async () => {
+  const { PairedPane } = await import(`${CHAT}chatview.js`);
+  splitTab(); fake.panes.push({ pane: "c1", tab: "tb1", mod: "flockbook-chat" }, { pane: "c2", tab: "tb1", mod: "flockbook-chat" });
+  const pair = new PairedPane("a1", String(Date.now() - 3_600_000));
+  pair.step(false, 500); pair.step(true, 500);
+  assert.equal(log.run.length, 0);
+  assert.ok(pair.placed, "it still reads its agent");
 });
 
 test("Flockbook Chat: the tab reads its own agent (not the shown tab's), with no top bar", async () => {
