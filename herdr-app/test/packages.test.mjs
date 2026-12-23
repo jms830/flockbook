@@ -238,6 +238,56 @@ test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent s
   assert.equal(shortFolder("/home/me/ark/hq"), "~/ark/hq");
 });
 
+// An omp session's header gets omp-native's view as a third choice.
+const ompTab = async (status, installed = true) => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  const { resetNative } = await import(`${CHAT}chatview.js`);
+  resetNative();
+  fake.readText = async () => (installed ? "{}" : null);
+  fake.layout = chatStack("chat-view-chat");
+  fake.agents = [agent("a1", status, { tab: "tb1", program: { key: "omp" } })];
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb1", name: "tb1", active: true }] })];
+  fake.panes = [{ pane: "p1", tab: "tb1", terminal: "a1", status, program: { key: "omp" } }];
+  fake.focused = { pane: "p1", terminal: "a1", agent: "a1" };
+  fake.props = { view: "panel" };
+  const cx = fakeCx(); const m = new Main(); m.init({}, cx);
+  m.render(cx); await new Promise((r) => setTimeout(r, 0));
+  return { m, cx };
+};
+
+test("Flockbook Chat header: an omp session gets Native between Chat and Terminal, which opens omp-native's switch on its pane", async () => {
+  const { m, cx } = await ompTab("idle");
+  assert.match(textOf(byId(m.render(cx), "chat-switch")), /Chat Native Terminal/);
+  byId(m.render(cx), "chat-to-native")._h.on_click(null, cx);
+  assert.deepEqual(log.overlays.at(-1), { mod: "omp-native", kind: "dialog", modal: true, width: 280, height: 84, props: { switchTab: "tb1", pane: "p1" } });
+  assert.equal(log.run.filter(([n]) => n === "layout.select").at(-1)[1].child, "main", "the terminals are shown, so the native view that replaces them is seen");
+  assert.equal(log.notify.length, 0);
+});
+
+test("Flockbook Chat header: Native refuses a working or waiting omp with a short reason, and opens nothing", async () => {
+  for (const [status, why] of [["working", /working.*wait for the turn/], ["blocked", /waiting for you/]]) {
+    reset();
+    const { m, cx } = await ompTab(status);
+    byId(m.render(cx), "chat-to-native")._h.on_click(null, cx);
+    assert.equal(log.overlays.length, 0, status);
+    assert.match(log.notify.at(-1).body, why);
+    assert.equal(log.run.filter(([n]) => n === "layout.select").length, 0, "the chat stays");
+  }
+});
+
+test("Flockbook Chat header: no Native choice without omp-native installed, or for another agent", async () => {
+  let { m, cx } = await ompTab("idle", false);
+  assert.match(textOf(byId(m.render(cx), "chat-switch")), /^Chat Terminal$/);
+  const { nativeRefusal } = await import(`${CHAT}chatview.js`);
+  assert.match(nativeRefusal({ terminal: "a1", program: { key: "omp" }, status: "idle" }), /not installed/);
+  reset();
+  ({ m, cx } = await ompTab("idle"));
+  fake.agents = [agent("a1", "idle", { tab: "tb1", program: { key: "claude" } })];
+  fake.panes = [{ pane: "p1", tab: "tb1", terminal: "a1", status: "idle", program: { key: "claude" } }];
+  assert.match(textOf(byId(m.render(cx), "chat-switch")), /^Chat Terminal$/);
+  assert.match(nativeRefusal(fake.panes[0]), /only for omp|for omp sessions/);
+});
+
 // Two agents side by side, and Herdr's part of pane.split, pane.swap and pane.close.
 const splitTab = () => {
   fake.layout = chatStack("main");

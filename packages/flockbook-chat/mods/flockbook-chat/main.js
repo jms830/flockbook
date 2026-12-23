@@ -17,7 +17,7 @@ import { ChatView } from "./chat.js";
 import { MenuView } from "./menu.js";
 import { ViewerView } from "./viewer.js";
 import { agentName, currentAgent, KEY_AGENT, tabAgents } from "./state.js";
-import { chatPane, chatPaneAgent, chatShown, chatStack, chooseChatView, closeChatPane, isSplit, openChatPane, PairedPane, prefersChat, rememberView, showChatView } from "./chatview.js";
+import { chatPane, chatPaneAgent, chatShown, chatStack, chooseChatView, closeChatPane, isSplit, nativeReady, openChatPane, openNative, PairedPane, prefersChat, rememberView, showChatView } from "./chatview.js";
 import { fill, statusMark } from "./ui.js";
 import { loadConfig } from "./config.js";
 
@@ -161,10 +161,21 @@ export default class FlockbookChat extends View {
     if (a) run("agent.focus", { terminal: a.address });
   }
 
-  header(t) {
+  // The omp terminal this chat reads, when it has one pane of its own (a split tab folds it under the chat).
+  toNative() {
+    const a = currentAgent();
+    const p = a && panes().find((x) => x.terminal === a.address);
+    if (p && openNative(p, activeTab())) setShared(KEY_AGENT, null);
+  }
+
+  header(t, cx) {
     const a = currentAgent(), p = a && panes().find((x) => x.terminal === a.address), pic = (p ?? a)?.program;
     const name = p?.name || plainTitle(p) || agentName(a);
     const where = [shortFolder(p?.cwd), p?.branch].filter(Boolean).join(" · ");
+    // omp's own view is the third choice, for an omp session when omp-native is installed.
+    const native = pic?.key === "omp" && nativeReady(() => cx?.notify?.());
+    const choice = (id, label, go) => h_flex().id(id).h(18).px(8).items_center().rounded(5).text_color(t.muted).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground)).on_click(go).child(label);
     return h_flex().id("chat-head").flex_none().w_full().h(32).px(14).gap(8).items_center().text_size(12.5).bg(t.background)
       .when(Boolean(pic?.icon), (el) => el.child(pic.tint ? svg(pic.icon).size(14).flex_none().text_color(t.foreground) : image(pic.icon).w(14).h(14).flex_none()))
       .child(div().flex_none().max_w(420).truncate().font_medium().text_color(t.foreground).child(name))
@@ -172,8 +183,8 @@ export default class FlockbookChat extends View {
       .when(Boolean(a?.status) && a.status !== "idle", (el) => el.child(statusMark(a.status, t, 13)))
       .child(h_flex().id("chat-switch").flex_none().h(22).p(2).gap(2).items_center().rounded(7).bg(fill(t, 1)).text_size(11.5)
         .child(h_flex().h(18).px(8).items_center().rounded(5).bg(fill(t, 3)).font_medium().text_color(t.foreground).child("Chat"))
-        .child(h_flex().id("chat-to-terminal").h(18).px(8).items_center().rounded(5).text_color(t.muted).cursor_pointer()
-          .hover((s) => s.text_color(t.foreground)).on_click(() => this.toTerminal()).child("Terminal")));
+        .when(native, (el) => el.child(choice("chat-to-native", "Native", () => this.toNative())))
+        .child(choice("chat-to-terminal", "Terminal", () => this.toTerminal())));
   }
 
   async close(cx) { await this.view?.close?.(cx); }
@@ -183,6 +194,6 @@ export default class FlockbookChat extends View {
     if (this.pair) return div().size_full().on_size_change((s) => { this.height = s?.height ?? 0; }).child(this.view.render(cx));
     if (!this.panel) return this.view.render(cx);
     const t = theme();
-    return v_flex().size_full().bg(t.background).child(this.header(t)).child(div().flex_1().min_h(0).w_full().child(this.view.render(cx)));
+    return v_flex().size_full().bg(t.background).child(this.header(t, cx)).child(div().flex_1().min_h(0).w_full().child(this.view.render(cx)));
   }
 }

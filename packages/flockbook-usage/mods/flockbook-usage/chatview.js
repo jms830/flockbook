@@ -4,7 +4,7 @@
 //     { "id": "main", ... the layout's { "tab": "active" } block, with the id its layout options name } ] }
 // The agent stays in its terminal either way: only what is drawn changes. Herdr has one stack for all tabs, so the
 // panel (packages/flockbook-chat) selects the shown tab's own choice each time the tab changes.
-import { layout, panes, run, shared, setShared } from "herdr";
+import { appHome, layout, notify, openOverlay, panes, readTextFile, run, shared, setShared } from "herdr";
 
 export const STACK = "chat-view", CHAT = "chat-view-chat";
 // The ids of the tabs shown as a chat, oldest first. Any other tab shows its terminals.
@@ -36,6 +36,41 @@ export function rememberView(tab, chat) {
 export function chooseChatView(tab, chat) {
   rememberView(tab, chat);
   if (tab) showChatView(chat);
+}
+
+// The third choice of an omp pane's header: omp-native's own view of the session. Not drawn here: omp-native's switch
+// (its overlay) restarts omp in that view with the same session file and back, so none of its code is copied.
+export const NATIVE_MOD = "omp-native";
+const NATIVE_RECHECK_MS = 10_000;
+let nativeAt = 0, nativeOk = false, nativeBusy = false;
+// Whether omp-native is installed in this app's home: the last answer, asked again now and then (an install while
+// Herdr runs shows within seconds). `changed` runs when the answer changes.
+export function nativeReady(changed) {
+  if (!nativeBusy && Date.now() - nativeAt >= NATIVE_RECHECK_MS) {
+    nativeBusy = true;
+    Promise.resolve().then(() => readTextFile(`${appHome()}/mods/${NATIVE_MOD}/mod.json`)).then((text) => Boolean(text), () => false)
+      .then((ok) => { nativeAt = Date.now(); nativeBusy = false; if (ok !== nativeOk) { nativeOk = ok; changed?.(); } });
+  }
+  return nativeOk;
+}
+export const resetNative = () => { nativeAt = 0; nativeOk = false; nativeBusy = false; };
+// Why this terminal pane cannot switch to the native view, or null. Switching ends omp's process and resumes its session
+// file, which drops what only the process holds (background jobs, subagents): never while it works or waits for you.
+export function nativeRefusal(pane) {
+  if (!pane?.terminal || pane.program?.key !== "omp") return "The native view is for omp sessions.";
+  if (!nativeReady()) return "omp-native is not installed here.";
+  if (pane.status === "working") return "omp is working. Switching restarts it: wait for the turn to finish.";
+  if (pane.status === "blocked") return "omp is waiting for you. Switching restarts it: answer it first.";
+  return null;
+}
+// Opens omp-native's switch for this omp pane (the chat's terminal, or any terminal pane). False, with a notice, when it refuses.
+export function openNative(pane, tab) {
+  const why = nativeRefusal(pane);
+  if (why) { notify({ title: "Native view not opened", body: why, level: "info", timeout: 4000 }); return false; }
+  // The chat covers the tab's terminals: show them, so the native view that replaces this one is seen.
+  if (tab) chooseChatView(tab, false);
+  openOverlay({ mod: NATIVE_MOD, kind: "dialog", modal: true, width: 280, height: 84, props: { switchTab: pane.tab, pane: pane.pane } });
+  return true;
 }
 
 // A split tab shows the chat in one pane instead: a pane of its own in the place of the agent's terminal, which stays
