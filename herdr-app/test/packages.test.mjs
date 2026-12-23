@@ -259,7 +259,7 @@ test("Flockbook Chat header: an omp session gets Native between Chat and Termina
   const { m, cx } = await ompTab("idle");
   assert.match(textOf(byId(m.render(cx), "chat-switch")), /Chat Native Terminal/);
   byId(m.render(cx), "chat-to-native")._h.on_click(null, cx);
-  assert.deepEqual(log.overlays.at(-1), { mod: "omp-native", kind: "dialog", modal: true, width: 280, height: 84, props: { switchTab: "tb1", pane: "p1" } });
+  assert.deepEqual(log.overlays.at(-1), { mod: "omp-native", kind: "dialog", modal: true, width: 360, height: 120, props: { switchTab: "tb1", pane: "p1" } });
   assert.equal(log.run.filter(([n]) => n === "layout.select").at(-1)[1].child, "main", "the terminals are shown, so the native view that replaces them is seen");
   assert.equal(log.notify.length, 0);
 });

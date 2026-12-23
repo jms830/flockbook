@@ -69,7 +69,7 @@ export function openNative(pane, tab) {
   if (why) { notify({ title: "Native view not opened", body: why, level: "info", timeout: 4000 }); return false; }
   // The chat covers the tab's terminals: show them, so the native view that replaces this one is seen.
   if (tab) chooseChatView(tab, false);
-  openOverlay({ mod: NATIVE_MOD, kind: "dialog", modal: true, width: 280, height: 84, props: { switchTab: pane.tab, pane: pane.pane } });
+  openOverlay({ mod: NATIVE_MOD, kind: "dialog", modal: true, width: 360, height: 120, props: { switchTab: pane.tab, pane: pane.pane } });
   return true;
 }
 
