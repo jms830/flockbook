@@ -7,7 +7,7 @@
 //!   flockbook-modfeed status --terminal <addr> [--cache <file>]
 //!   flockbook-modfeed card   --terminal <addr> [--all] [--answers <json>] [--cache <file>]   (--all: load every question; sends keys;
 //!                            --answers: the answers so far, for the `blocked` line)
-//!   flockbook-modfeed approve --terminal <addr> --request <id> --allow|--deny [--cache <file>]
+//!   flockbook-modfeed approve --terminal <addr> --request <id> --allow|--deny|--session [--cache <file>]
 //!   flockbook-modfeed answer --terminal <addr> --request <id> --answers <json> [--cache <file>]
 //!   flockbook-modfeed queue  --terminal <addr> [--cache <file>]   (the agent's own queue: one `queued` line; read only)
 //!   flockbook-modfeed glance [--cache <file>]   (every agent on this machine: one `glance` line each; read only)
@@ -34,6 +34,7 @@
 
 use crate::protocol::{JsonLines, PROTOCOL_VERSION, SIDECAR_VERSION};
 use crate::{cards, config, feed, glance, histindex, history, locate, paste, phone, prstatus, queue, quota, remote, status, statusline, summary, update};
+use herdr_core::approval::Answer;
 use herdr_core::hc::{HcClient, HcSession};
 use herdr_core::PaneScreen;
 use herdr_core::resolver::SessionResolver;
@@ -447,10 +448,16 @@ pub fn run(argv: &[String]) -> String {
                     return r.finish(true);
                 }
                 "approve" => {
-                    let (Some(request), true) = (opt("--request"), has("--allow") != has("--deny")) else {
-                        return r.fail("usage", "approve needs --request <id> and one of --allow, --deny");
+                    let answer = match (has("--allow"), has("--deny"), has("--session")) {
+                        (true, false, false) => Answer::Allow,
+                        (false, true, false) => Answer::Deny,
+                        (false, false, true) => Answer::Session,
+                        _ => return r.fail("usage", "approve needs --request <id> and one of --allow, --deny, --session"),
                     };
-                    let d = cards::approve(&found.pane, &client, log, &request, has("--allow"), cache_url);
+                    let Some(request) = opt("--request") else {
+                        return r.fail("usage", "approve needs --request <id> and one of --allow, --deny, --session");
+                    };
+                    let d = cards::approve_as(&found.pane, &client, log, &request, answer, cache_url);
                     r.out.emit(&d);
                     return r.finish(true);
                 }

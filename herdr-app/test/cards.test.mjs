@@ -65,6 +65,16 @@ test("Deny sends --deny; a changed card shows the new one with a note", async ()
   assert.match(textOf(byId(el, "card-note")), /changed on screen/);
 });
 
+test("omp's card with `session` offers Allow for session, which sends approve --session; without it there is no button", async () => {
+  const cx = fakeCx(); const c = new Cards();
+  await c.poll(cx, "t1", true);
+  assert.equal(byId(c.view("t1", T), "card-session"), undefined, "no `session` on the card: no button");
+  cardNow = { ...approval, session: true };
+  await c.poll(cx, "t1", true);
+  byId(c.view("t1", T), "card-session")._h.on_click({}, cx); await cx.settle();
+  assert.deepEqual(acts[0].slice(0, 6), ["approve", "--terminal", "t1", "--request", "toolu_1", "--session"]);
+});
+
 test("question card: one question at a time; a one-choice pick goes on; Back; Send answer on the last", async () => {
   cardNow = question;
   const cx = fakeCx(); const c = new Cards();

@@ -7,7 +7,7 @@
 use crate::answered::{Claim, FeedAnswered};
 use crate::rows::{self, FeedQuestion};
 use crate::tail;
-use herdr_core::approval::{self, PaneState};
+use herdr_core::approval::{self, Answer, PaneState};
 use herdr_core::hc::HcClient;
 use herdr_core::keygate::{self, KeyGate};
 use herdr_core::*;
@@ -46,6 +46,9 @@ pub struct Card {
     /// shows this with a button that opens the terminal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// Approval: omp's panel offers "approve for this session" and the helper can pick it (`approve --session`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<bool>,
 }
 
 impl Card {
@@ -150,7 +153,8 @@ pub fn busy() -> Done {
 
 pub enum Current {
     /// `pending`: the log's pending call, passed to `respond_if_open` (which matches it with the box again).
-    Approval { id: String, title: String, command: String, tool: String, pending: Option<PermissionRequest> },
+    /// `session`: omp's "Approve <tool> for this session" is on the panel, with the keys to reach it.
+    Approval { id: String, title: String, command: String, tool: String, pending: Option<PermissionRequest>, session: bool },
     Question(QuestionRequest),
 }
 
@@ -193,8 +197,9 @@ pub fn look<S: PaneScreen + ?Sized>(pane: &Pane, screen: &S, log: Option<&Path>)
                 let on_screen = approval::screen_request(&text, &agent.kind);
                 if let Some(card) = approval::card_request(perm.as_ref(), on_screen.as_ref()) {
                     let title = if card.title.is_empty() { "Approval needed".to_string() } else { card.title.clone() };
+                    let session = agent.kind == "omp" && approval::omp_box(&text).is_some_and(|b| approval::omp_session_row(&b).is_some());
                     return (
-                        Some(Current::Approval { id: card.tool_use_id, title, command: card.command, tool: card.tool_name, pending: perm }),
+                        Some(Current::Approval { id: card.tool_use_id, title, command: card.command, tool: card.tool_name, pending: perm, session }),
                         true,
                     );
                 }
@@ -286,7 +291,7 @@ pub fn card_with_question<S: PaneScreen + ?Sized>(
         }
     }
     match now {
-        Some(Current::Approval { id, title, command, tool, .. }) => {
+        Some(Current::Approval { id, title, command, tool, session, .. }) => {
             let claimed = answered.is_claimed(&pane.id, &id, &tool, &command, blocked, SystemTime::now());
             Card {
                 t: "card",
@@ -296,6 +301,7 @@ pub fn card_with_question<S: PaneScreen + ?Sized>(
                 command: Some(rows::cut(&command, rows::TEXT_CAP)),
                 tool: Some(tool),
                 answered: claimed.then_some(true),
+                session: session.then_some(true),
                 ..Default::default()
             }
         }
@@ -316,6 +322,12 @@ pub fn card_with_question<S: PaneScreen + ?Sized>(
 }
 
 pub fn approve<S: PaneScreen + ?Sized>(pane: &Pane, screen: &S, log: Option<&Path>, request: &str, allow: bool, cache: Option<&Path>) -> Done {
+    approve_as(pane, screen, log, request, if allow { Answer::Allow } else { Answer::Deny }, cache)
+}
+
+/// `approve`, or omp's "approve for this session" (`Answer::Session`): refused as `changed` when the prompt on screen
+/// does not offer it, with nothing sent.
+pub fn approve_as<S: PaneScreen + ?Sized>(pane: &Pane, screen: &S, log: Option<&Path>, request: &str, answer: Answer, cache: Option<&Path>) -> Done {
     let changed = || Done::new("changed", Some("the approval on screen is not the one shown"));
     let Some(agent) = &pane.agent else { return changed() };
     let Some(Current::Approval { id, command, tool, pending, .. }) = current(pane, screen, log) else { return changed() };
@@ -335,7 +347,7 @@ pub fn approve<S: PaneScreen + ?Sized>(pane: &Pane, screen: &S, log: Option<&Pat
         Claim::Busy => return busy(),
     }
     // The screen is read again right before the key, and the key goes only while the box is still this id.
-    match approval::respond_if_open(screen, &pane.id, &id, allow, &agent.kind, blocked, pending.as_ref(), Some(&gate(pane))) {
+    match approval::respond_answer(screen, &pane.id, &id, answer, &agent.kind, blocked, pending.as_ref(), Some(&gate(pane))) {
         Ok(true) => Done::new("sent", None),
         Ok(false) => {
             answered.release(&pane.id, &id);

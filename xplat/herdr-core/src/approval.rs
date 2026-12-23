@@ -21,6 +21,14 @@ use std::sync::OnceLock;
 pub const ALLOW_ONCE: &str = "1";
 pub const DENY: &str = "Escape";
 
+/// What an approval card's button answers. `Session` is omp's "Approve <tool> for this session": no agent but omp has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Allow,
+    Deny,
+    Session,
+}
+
 /// The TUI `herdr` client's approval input. `respond` sends input to a pane: call it only while the prompt is on screen.
 impl<C: Connector> HerdrClient<C> {
     /// Named keys such as "Enter", "Down", "Escape", "C-c".
@@ -506,6 +514,25 @@ pub fn respond_if_open<S: PaneScreen + ?Sized>(
     pending: Option<&PermissionRequest>,
     gate: Option<&KeyGate>,
 ) -> Result<bool, HerdrError> {
+    respond_answer(screen, pane_id, prompt, if allow { Answer::Allow } else { Answer::Deny }, agent_kind, blocked, pending, gate)
+}
+
+/// `respond_if_open` for any `Answer`; `Session` on a prompt that is not omp's sends nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn respond_answer<S: PaneScreen + ?Sized>(
+    screen: &S,
+    pane_id: &str,
+    prompt: &str,
+    answer: Answer,
+    agent_kind: &str,
+    blocked: bool,
+    pending: Option<&PermissionRequest>,
+    gate: Option<&KeyGate>,
+) -> Result<bool, HerdrError> {
+    let allow = answer != Answer::Deny;
+    if answer == Answer::Session && agent_kind != "omp" {
+        return Ok(false);
+    }
     // `gate`: the same agent first, its status as it is now, then the screen read is the last call before the key.
     let mut blocked = blocked;
     if let Some(seen) = gate.and_then(|g| g.agent.as_ref()) {
@@ -527,7 +554,7 @@ pub fn respond_if_open<S: PaneScreen + ?Sized>(
     }
     if agent_kind == "omp" {
         let Some(on_screen) = prompt_ids(&now, true).last().cloned() else { return Ok(false) };
-        return respond_omp(screen, pane_id, &on_screen, allow, gate);
+        return respond_omp(screen, pane_id, &on_screen, answer, gate);
     }
     screen.respond(pane_id, allow)?;
     Ok(true)
@@ -590,7 +617,9 @@ pub fn respond_grok<S: PaneScreen + ?Sized>(
 ///
 /// Allow is omp's own approve key from the hint (`Ctrl+Q`), which omp takes before any other key, wherever the cursor is.
 /// Deny is its deny key (`Esc`); with the hint cut by a narrow pane, the menu's Deny row is walked to with the arrow
-/// keys and selected. No other choice is ever picked: "for this session" and grants change what omp remembers.
+/// keys and selected. "Approve <tool> for this session" has no key of its own in the hint: it is walked to the same way,
+/// with the hint's own choose and select keys, and only when that row sits right over Deny. No other choice is ever
+/// picked: grants change what omp remembers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OmpBox {
     /// "Allow tool: bash", without the countdown omp adds to the title.
@@ -800,17 +829,26 @@ pub fn omp_id(b: &OmpBox) -> String {
     hash_id(&format!("tool:omp\n{}\n{}\n{}", b.title, b.details.join("\n"), b.choices.join("\n")))
 }
 
-/// The next key for Allow or Deny on omp's panel, or None: send nothing.
-pub fn omp_key(b: &OmpBox, allow: bool) -> Option<String> {
-    if allow {
-        return Some(omp_named(&b.approve_key));
-    }
-    if let Some(k) = &b.deny_key {
-        return Some(omp_named(k));
-    }
+/// The menu row "Approve <tool> for this session": just over Deny and under Approve, and the hint names the keys that
+/// move to it and select it. None: no such row, or no way to pick it.
+pub fn omp_session_row(b: &OmpBox) -> Option<usize> {
+    let at = b.choices.len().checked_sub(2).filter(|&at| at > 0)?;
+    let session = b.choices[at].starts_with("Approve ") && b.choices[at].ends_with(" for this session");
+    (session && b.cursor.is_some() && b.select_key.is_some()).then_some(at)
+}
+
+/// The next key for `answer` on omp's panel, or None: send nothing.
+pub fn omp_key(b: &OmpBox, answer: Answer) -> Option<String> {
+    let target = match answer {
+        Answer::Allow => return Some(omp_named(&b.approve_key)),
+        Answer::Deny => match &b.deny_key {
+            Some(k) => return Some(omp_named(k)),
+            None => b.choices.len().checked_sub(1)?,
+        },
+        Answer::Session => omp_session_row(b)?,
+    };
     let (cursor, select) = (b.cursor?, b.select_key.as_deref()?);
-    let deny = b.choices.len().checked_sub(1)?;
-    Some(match cursor.cmp(&deny) {
+    Some(match cursor.cmp(&target) {
         std::cmp::Ordering::Equal => omp_named(select),
         std::cmp::Ordering::Less => "Down".into(),
         std::cmp::Ordering::Greater => "Up".into(),
@@ -818,12 +856,13 @@ pub fn omp_key(b: &OmpBox, allow: bool) -> Option<String> {
 }
 
 /// omp's panel: each key only while that same panel is on screen, read right before the key. Allow and Deny are one key
-/// each unless the hint is cut: Deny then walks down to the Deny row and selects it. `Ok(false)`: no answer was given.
+/// each unless the hint is cut: Deny then walks down to the Deny row and selects it; the session grant always walks.
+/// `Ok(false)`: no answer was given.
 pub fn respond_omp<S: PaneScreen + ?Sized>(
     screen: &S,
     pane_id: &str,
     panel: &str,
-    allow: bool,
+    answer: Answer,
     gate: Option<&KeyGate>,
 ) -> Result<bool, HerdrError> {
     let (mut moved, mut from) = (false, None);
@@ -835,13 +874,13 @@ pub fn respond_omp<S: PaneScreen + ?Sized>(
         if omp_id(&b) != panel {
             return Ok(false);
         }
-        let Some(key) = omp_key(&b, allow) else { return Ok(false) };
+        let Some(key) = omp_key(&b, answer) else { return Ok(false) };
         let step = key == "Down" || key == "Up";
         if moved && step && b.cursor == from {
             screen.pause(150); // the move not drawn yet
             continue;
         }
-        let still = |s: &str| omp_box(s).is_some_and(|b| omp_id(&b) == panel && omp_key(&b, allow).as_deref() == Some(key.as_str()));
+        let still = |s: &str| omp_box(s).is_some_and(|b| omp_id(&b) == panel && omp_key(&b, answer).as_deref() == Some(key.as_str()));
         if !passes(screen, gate, pane_id, Some(&still), None) {
             return if moved { Err(HerdrError::KeyGateStopSent) } else { Ok(false) };
         }
@@ -853,7 +892,7 @@ pub fn respond_omp<S: PaneScreen + ?Sized>(
         screen.pause(150);
     }
     if moved && screen.backend() == BackendKind::Hc {
-        return Err(HerdrError::Timeout("omp: the cursor did not reach Deny".into()));
+        return Err(HerdrError::Timeout("omp: the cursor did not reach the row".into()));
     }
     Ok(false)
 }

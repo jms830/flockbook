@@ -1037,20 +1037,20 @@ fn omp_panel_is_read_in_every_preset() {
     assert_eq!((b.title.as_str(), b.tool.as_str(), b.command.as_str(), b.cursor), ("Allow tool: bash", "bash", "ls -la", Some(0)));
     assert_eq!(b.choices, ["Approve", "Approve bash for this session", "Deny"]);
     // Allow is omp's own approve key (Ctrl+⏎ arrives as Enter, which would select the row), Deny its deny key.
-    assert_eq!((omp_key(&b, true).as_deref(), omp_key(&b, false).as_deref()), (Some("ctrl+q"), Some("Escape")));
+    assert_eq!((omp_key(&b, Answer::Allow).as_deref(), omp_key(&b, Answer::Deny).as_deref()), (Some("ctrl+q"), Some("Escape")));
     for (name, screen) in [("ascii 18.10 (no menu)", OMP_ASCII_OLD), ("ascii 18.13", OMP_ASCII), ("Nerd Font", OMP_NERD), ("narrow", OMP_NARROW)] {
         let b = omp_box(screen).unwrap_or_else(|| panic!("{name}"));
         assert_eq!((b.tool.as_str(), b.command.as_str()), ("bash", "ls -la"), "{name}");
-        assert_eq!(omp_key(&b, true).as_deref(), Some("ctrl+q"), "{name}");
+        assert_eq!(omp_key(&b, Answer::Allow).as_deref(), Some("ctrl+q"), "{name}");
     }
     // omp 18.10 draws no menu: both answers are keys
     let old = omp_box(OMP_ASCII_OLD).unwrap();
-    assert!(old.choices.is_empty() && old.cursor.is_none() && omp_key(&old, false).as_deref() == Some("Escape"));
+    assert!(old.choices.is_empty() && old.cursor.is_none() && omp_key(&old, Answer::Deny).as_deref() == Some("Escape"));
     // A narrow pane cuts the hint: its deny key is not shown, so Deny is walked to on the menu.
     let narrow = omp_box(OMP_NARROW).unwrap();
-    assert_eq!(omp_key(&narrow, false).as_deref(), Some("Down"));
-    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 2, OMP_CUT_HINT)).unwrap(), false).as_deref(), Some("Enter"));
-    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 1, OMP_CUT_HINT)).unwrap(), false).as_deref(), Some("Down"));
+    assert_eq!(omp_key(&narrow, Answer::Deny).as_deref(), Some("Down"));
+    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 2, OMP_CUT_HINT)).unwrap(), Answer::Deny).as_deref(), Some("Enter"));
+    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 1, OMP_CUT_HINT)).unwrap(), Answer::Deny).as_deref(), Some("Down"));
     assert!(omp_box(&omp_panel("ls", 0, OMP_HINT)).is_some_and(|b| b.title == "Allow tool: bash"), "the countdown is not in the title");
     assert!(omp_box("╭─ Ask ──╮\n│ ❯ ○ a │\n╰────────╯").is_none() && omp_box("  ⎋ Working…\n ⠸ 0s > Fixture").is_none());
 }
@@ -1130,6 +1130,45 @@ fn omp_answer_keys() {
     assert!(stopped == Err(HerdrError::KeyGateStopSent) && f.sent() == ["Down"], "{stopped:?} {:?}", f.sent());
 }
 
+/// "Approve bash for this session" has no key in omp's hint: it is walked to with the hint's choose and select keys,
+/// each step on the panel it was read from, and only from a panel that shows that row and those keys.
+#[test]
+fn omp_session_grant_walks_to_its_row() {
+    let agent = || tui_agent("omp", Some("o1"), AgentStatus::Blocked);
+    let gate = KeyGate::new(Some(agent()), Some(yes()));
+    let id = |s: &str| prompt_ids(&st("omp", true, None, s, None, None), true).first().cloned().unwrap_or_default();
+    let fake = |screens: Vec<&str>| FakeScreen::with_panes(vec![tui_pane(Some(agent()))], screens);
+    let (panel, idle) = (|at| omp_panel("ls", at, OMP_HINT), "  ⎋ Working…\n ⠸ 0s > Fixture");
+    let p = id(&panel(0));
+    let send = |f: &FakeScreen, kind: &str| respond_answer(f, "w1:p1", &p, Answer::Session, kind, true, None, Some(&gate));
+
+    let f = fake(vec![&panel(0), &panel(1), idle]);
+    assert_eq!(send(&f, "omp"), Ok(true));
+    assert_eq!(f.sent(), ["Down", "Enter"], "down to the row, then the hint's select key");
+    let f = fake(vec![&panel(1), idle]);
+    assert_eq!((send(&f, "omp"), f.sent()), (Ok(true), vec!["Enter".to_string()]), "already on the row");
+    let f = fake(vec![&panel(2), &panel(1), idle]);
+    assert_eq!(send(&f, "omp"), Ok(true));
+    assert_eq!(f.sent(), ["Up", "Enter"], "from Deny, up");
+    // the cursor never reaches the row: Enter never goes (on Approve or Deny it would answer something else)
+    let stalled = std::iter::repeat_n(panel(0), 31).collect::<Vec<_>>();
+    let f = fake(stalled.iter().map(String::as_str).collect());
+    assert!(matches!(send(&f, "omp"), Err(HerdrError::Timeout(_))) && f.sent() == ["Down"]);
+    // not omp's prompt, another call on screen: nothing goes
+    let f = fake(vec![&panel(0)]);
+    assert!(send(&f, "claude") == Ok(false) && f.sent().is_empty());
+    let f = fake(vec![&omp_panel("rm x", 0, OMP_HINT)]);
+    assert!(send(&f, "omp") == Ok(false) && f.sent().is_empty());
+
+    // no such row, or none the hint can move to: no key, and the card is offered no button
+    let key = |b: &str| omp_box(b).and_then(|b| omp_key(&b, Answer::Session));
+    assert_eq!(key(&panel(0)).as_deref(), Some("Down"));
+    assert_eq!(key(OMP_ASCII_OLD), None, "18.10 draws no menu");
+    assert_eq!(key(&omp_panel("ls", 0, OMP_HINT).replace("Approve bash for this session", "Approve Directory: ~/src")), None);
+    let grants = OMP_GRANTS.replace(" · Content: fictional …", "");
+    assert!(omp_box(&grants).is_some_and(|b| omp_session_row(&b).is_none()), "grants: the row over Deny is not the session grant");
+}
+
 /// Captured from a live omp 19.8.11 (`--approval-mode always-ask`, Nerd Font preset, `hc read`).
 #[test]
 fn omp_live_19_8_11_panel() {
@@ -1137,7 +1176,9 @@ fn omp_live_19_8_11_panel() {
     let b = omp_box(live).expect("the live panel");
     assert_eq!((b.tool.as_str(), b.command.as_str(), b.cursor), ("bash", "echo hi", Some(0)));
     assert_eq!(b.choices, ["Approve", "Approve bash for this session", "Deny"]);
-    assert_eq!((omp_key(&b, true).as_deref(), omp_key(&b, false).as_deref()), (Some("ctrl+q"), Some("Escape")));
+    assert_eq!((omp_key(&b, Answer::Allow).as_deref(), omp_key(&b, Answer::Deny).as_deref()), (Some("ctrl+q"), Some("Escape")));
+    // the hint names choose (↑/↓) and select (⏎), not a key for the session row: the cursor is walked there
+    assert_eq!((omp_session_row(&b), omp_key(&b, Answer::Session).as_deref()), (Some(1), Some("Down")));
     // With text in the composer omp draws "Deny and send message" and another hint: no card, no key.
     let draft = include_str!("../../tests/fixtures/omp/omp-approval-19.8.11-nerd-live-draft.txt");
     assert!(omp_box(draft).is_none() && !screen_shows_prompt(draft));

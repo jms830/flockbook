@@ -215,6 +215,7 @@ export class Cards {
     cx.notify();
   }
 
+  // `allow`: true, false, or "session" (omp's "approve for this session"; the card has it only when the screen offers it).
   approve(cx, address, allow) { return this.act(cx, address, (c) => sidecar.approve(address, c.request, allow)); }
 
   answer(cx, address) {
@@ -272,6 +273,7 @@ export class Cards {
       box.child(h_flex().gap(8).items_center()
         .child(button("allow", e.sending ? "Sending…" : "Allow once", true, (cx) => this.approve(cx, address, true), off, e.sending ? null : 1))
         .child(button("deny", "Deny", false, (cx) => this.approve(cx, address, false), off, 2))
+        .when(c.session === true, (el) => el.child(button("session", "Allow for session", false, (cx) => this.approve(cx, address, "session"), off)))
         .when(c.answered === true, (el) => el.child(div().text_size(12).text_color(t.muted).child("Answer sent. Waiting for the agent."))));
       const n = tail(); if (n) box.child(n);
       return box;

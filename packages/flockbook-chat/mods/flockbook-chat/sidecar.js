@@ -101,7 +101,8 @@ export const card = (terminal, all = false, answers = null, question = null) => 
   ...(answers ? ["--answers", JSON.stringify(answers)] : []),
   ...(question ? ["--question", JSON.stringify(question)] : []),
   "--cache", cachePath()]);
-export const approve = (terminal, request, allow) => call("approve", ["--terminal", terminal, "--request", request, allow ? "--allow" : "--deny", "--cache", cachePath()]);
+// `allow`: true, false, or "session" (omp's "approve for this session", only on a card that says `session`).
+export const approve = (terminal, request, allow) => call("approve", ["--terminal", terminal, "--request", request, allow === "session" ? "--session" : allow ? "--allow" : "--deny", "--cache", cachePath()]);
 export const answer = (terminal, request, answers) => call("answer", ["--terminal", terminal, "--request", request, "--answers", JSON.stringify(answers), "--cache", cachePath()]);
 // Only after the user pressed Install on the card; `sha256` is the one the card showed.
 // `--cache`: the sidecar remembers machines beside it (a platform, a missing helper), and install or remove resets that.
