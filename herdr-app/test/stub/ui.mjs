@@ -8,7 +8,11 @@ const mk = (tag) => {
       if (k in t) return t[k];
       if (typeof k === "symbol") return undefined;
       return (...a) => {
-        if (k === "child") t.kids.push(a[0]);
+        if (k === "child") {
+          // As the app: a null child stops the whole view ("child(value) expects an element, a string, or an entity").
+          if (a[0] == null) throw new Error("child(value) expects an element, a string, or an entity from cx.new(Class, props)");
+          t.kids.push(a[0]);
+        }
         else if (k === "children") t.kids.push(...a[0]);
         else if (k.startsWith("on_") || k === "hover") {
           if (k === "on_mouse_down" && a[0] === "right") t._h.on_mouse_down_right = a[a.length - 1];

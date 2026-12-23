@@ -262,7 +262,7 @@ export class Cards {
     if (!c) {
       return box
         .child(h_flex().child(head("terminal", "The agent waits in the terminal")))
-        .child(tail())
+        .when(Boolean(e.note), (el) => el.child(tail()))
         .child(h_flex().gap(10).items_center()
           .child(div().flex_1())
           .child(button("terminal", "Answer in terminal", false, toTerminal)));
