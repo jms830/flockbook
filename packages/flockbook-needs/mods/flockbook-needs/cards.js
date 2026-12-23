@@ -21,7 +21,8 @@ export function wanted(agent, rows) {
   return Boolean(last && (last.perm?.state === "pending" || last.question?.state === "pending"));
 }
 
-// Claude single-choice: non-empty own answer overrides any option pick (matches claude_steps).
+// Claude and omp, one choice: an own answer takes the place of an option pick (as the helper types it).
+const ownWins = (question) => question?.agent === "claude" || question?.agent === "omp";
 const answerItem = (q, picks, others, i, otherWins) => {
   const other = (others.get(i) ?? "").trim();
   const p = otherWins && !q?.multi && other ? [] : [...(picks.get(i) ?? [])].sort((a, b) => a - b);
@@ -31,7 +32,7 @@ const answerItem = (q, picks, others, i, otherWins) => {
 // The answers `answer --answers` takes, from the picks and "other" texts. Null while one is empty.
 export function answersFor(question, picks, others) {
   const qs = question?.questions ?? [];
-  const otherWins = question?.agent === "claude";
+  const otherWins = ownWins(question);
   const out = [];
   for (let i = 0; i < qs.length; i++) {
     const item = answerItem(qs[i], picks, others, i, otherWins);
@@ -45,12 +46,12 @@ export function answersFor(question, picks, others) {
 // while no own answer is typed: then the card's labels alone decide.
 export function draftFor(question, picks, others) {
   const qs = question?.questions ?? [];
-  const otherWins = question?.agent === "claude";
+  const otherWins = ownWins(question);
   if (!qs.some((_q, i) => (picks.get(i)?.size ?? 0) > 0 || (others.get(i) ?? "").trim())) return null;
   return qs.map((q, i) => answerItem(q, picks, others, i, otherWins));
 }
 
-export const MAX_QUESTIONS = 4;
+export const MAX_QUESTIONS = 8;
 
 // Whether question `qi` has a pick or an own answer.
 const answered = (en, qi) => Boolean(en.picks.get(qi)?.size || (en.others.get(qi) ?? "").trim());
@@ -70,6 +71,7 @@ export class Cards {
     this.goTo = goTo;
     this.focus = cx?.focus_handle?.() ?? null;
     this.canFocus = () => true;   // the chat says no while you type a reply
+    this.room = null;             // (cx, card) → a function: makes room on the agent's screen for the keys, then takes it back
     this.guard = null;            // (entry) → true: a key pressed now was meant for what was here before (Needs you)
     this.byAgent = new Map();
     this.address = null;   // whose card the boxes belong to now
@@ -196,8 +198,9 @@ export class Cards {
     const e = this.entry(address);
     if (e.sending || !e.card) return;
     e.sending = true; e.note = null; cx.notify();
-    let note = null, changedNoMsg = false;
+    let note = null, changedNoMsg = false, back = null;
     try {
+      back = await this.room?.(cx, e.card);
       const r = await run(e.card);
       const done = r.lines.find((l) => l.type === "done");
       if (r.error) note = r.error.message;
@@ -205,7 +208,7 @@ export class Cards {
       else if (sidecar.agentChanged(done)) note = sidecar.keysMayBeIn(done) ? done.message : sidecar.AGENT_CHANGED;
       else if (done?.result === "changed") { changedNoMsg = !done?.message; note = done?.message || "It changed on screen. Here is what it shows now."; }
       else note = done?.message || "The keys did not go out.";
-    } finally { e.sending = false; }
+    } finally { e.sending = false; back?.(); }
     await this.poll(cx, address, true, true);
     if (changedNoMsg && !e.card) note = "The screen changed. Answer in the terminal.";
     e.note = note;  // after the read: a new card would clear it
@@ -285,7 +288,7 @@ export class Cards {
     q.questions.forEach((qq, qi) => {
       if (qi !== step) return;
       const picks = e.picks.get(qi) ?? new Set();
-      const claude = q.agent === "claude";
+      const claude = ownWins(q);
       const own = Boolean((e.others.get(qi) ?? "").trim());
       const sec = v_flex().gap(6);
       sec.child(v_flex().gap(2).pb(4)

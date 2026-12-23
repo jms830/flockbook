@@ -85,7 +85,7 @@ export class PairedPane {
   step(blocked, height) {
     const its = paneOf(this.terminal);
     // Herdr started again: its panes come a few at a time (another machine's), so wait for this chat's own.
-    if (this.state === "back") { if (its && chatPane(this.terminal)) this.state = "folded"; return; }
+    if (this.state === "back") { if (its && chatPane(this.terminal)) this.fold(chatPane(this.terminal)); return; }
     if (this.state === "new") {
       const taken = Object.values(pairs());
       const me = its && panes().find((p) => p.mod === MOD && p.tab === its.tab && !taken.includes(p.pane));

@@ -12,7 +12,7 @@
 //    one; with no agent there, a tab to pick one) and closes itself. The tab is this mod again with props.view "chat".
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { props, closeOverlay, run, spaces, panes, agents, focused, home, theme, setShared } from "herdr";
+import { notify, props, closeOverlay, run, spaces, panes, agents, focused, home, theme, setShared } from "herdr";
 import { ChatView } from "./chat.js";
 import { MenuView } from "./menu.js";
 import { ViewerView } from "./viewer.js";
@@ -24,6 +24,10 @@ import { loadConfig } from "./config.js";
 const NAME = "flockbook-chat";
 const FOLLOW_MS = 100;   // how soon the stack shows the view of a tab you went to
 const SETTLE_MS = 300;   // how long after a launcher's choice the panel shows it (openChat)
+const ROOM_MS = 700;     // for the terminal to open and its agent to draw in it, before an answer's keys
+const CARD_WAIT_MS = 4000;   // no word about a card after this long: the terminal opens
+// omp's questions are read from its log; other cards are read from the screen, which a folded terminal has no room for.
+const fromLog = (card) => card?.kind === "question" && card.question?.agent === "omp";
 const activeSpace = () => spaces().find((s) => s.active) ?? null;
 const activeTab = () => activeSpace()?.tabs?.find((t) => t.active) ?? null;
 const chatTabs = (space) => (space?.tabs ?? []).filter((t) => panes().some((p) => p.tab === t.id && p.mod === NAME));
@@ -57,9 +61,10 @@ export function openChat() {
   if (chatStack() && isSplit(here)) {
     const f = focused();
     const agent = chatPaneAgent(f?.pane) ?? agentHere()?.address;
-    return agent ? () => (chatPane(agent) ? closeChatPane(agent) : openChatPane(agent)) : undefined;
+    if (agent) return () => (chatPane(agent) ? closeChatPane(agent) : openChatPane(agent));
   }
   if (chatStack() && hasAgent(here)) { rememberView(here, !prefersChat(here)); return () => showChatView(prefersChat(activeTab())); }
+  if (chatStack()) { notify({ title: "No agent in this tab yet", body: "Start one, then switch to its chat.", level: "info", timeout: 4000 }); return; }
   if (here && chatTabs(space).some((t) => t.id === here.id)) return;
   const a = agentHere();
   const name = tabName(a);
@@ -87,9 +92,15 @@ export default class FlockbookChat extends View {
       // Reads only once it is in its place: a launcher that opened it closes meanwhile, and Herdr drops a read then.
       this.pair = new PairedPane(p.agent, p.pair);
       cx?.timer?.every?.(FOLLOW_MS, (cx) => {
-        this.pair.step(agents().find((a) => a.address === p.agent)?.status === "blocked", this.height ?? 0);
+        this.pair.step(this.needsTerminal(p.agent), this.height ?? 0);
         if (this.view || !this.pair.placed) return;
         view(cx); this.view.takeKeys(); cx.notify();
+        this.view.cards.room = async (cx, card) => {
+          if (!fromLog(card)) return null;
+          this.answering = true;
+          await new Promise((done) => { cx.timer.after(ROOM_MS, done); });
+          return () => { this.answering = false; };
+        };
       });
       return;
     }
@@ -131,6 +142,16 @@ export default class FlockbookChat extends View {
     // The keys go to what is on screen, not to the terminal behind it.
     if (chat) cx.timer.after(FOLLOW_MS, () => { if (this.on === on) this.view.takeKeys(); });
     cx.notify();
+  }
+
+  // Whether the terminal opens under the chat: its agent waits, and no card here can answer it folded. A card from the
+  // log needs the terminal only while its answer is typed there.
+  needsTerminal(agent) {
+    if (agents().find((a) => a.address === agent)?.status !== "blocked") { this.blockedAt = null; return false; }
+    this.blockedAt ??= Date.now();
+    const e = this.view?.cards.byAgent.get(agent);
+    if (fromLog(e?.card)) return Boolean(this.answering);
+    return Boolean(e && !e.busy && e.at >= this.blockedAt) || Date.now() - this.blockedAt > CARD_WAIT_MS;
   }
 
   toTerminal() {

@@ -26,9 +26,11 @@ macro_rules! re {
 
 mod agy;
 mod claude_exact;
+mod omp;
 
 pub use agy::*;
 pub use claude_exact::*;
+pub use omp::*;
 
 // MARK: Text as Swift sees it
 
@@ -1308,6 +1310,9 @@ pub fn answer_question<S: PaneScreen + ?Sized>(
             return Err(unsupported("option out of range"));
         }
         return screen.send_text(&message_text(q, answers), pane_id); // the composer path: text + Enter
+    }
+    if q.agent == "omp" {
+        return omp::omp_answer(screen, pane_id, q, answers, gate);
     }
     let steps = steps(q, answers)?;
     // Typed answers go key by key: refused before any key when the backend cannot type one of their characters.

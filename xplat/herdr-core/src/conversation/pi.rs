@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::util::json::{self, Obj};
-use super::{command_text, cut, label, pretty_json_cut, result_text, result_text_cut, summary, text, ConversationParser};
+use super::{command_text, cut, label, pretty_json_cut, result_text, result_text_cut, summary, text, ConversationParser, questions};
 use crate::log_image;
 use crate::model::{ConversationItem, ItemKind, ToolCall};
 
@@ -225,6 +225,15 @@ impl ConversationParser {
                             let input = json::obj(b.get("arguments")).unwrap_or(&empty);
                             let key = format!("{id}-{i}");
                             let call = json::str_(b.get("id")).map(str::to_string).unwrap_or_else(|| key.clone());
+                            if name == "ask" {
+                                if let Some(q) = questions::omp(&call, input) {
+                                    // a question card, never a tool
+                                    self.flush();
+                                    self.question_at.insert(call.clone(), self.done.len());
+                                    self.done.push(ConversationItem::new(&format!("q-{call}"), ItemKind::Question(q), self.line_ts));
+                                    continue;
+                                }
+                            }
                             self.open_pi_call(&call, &name, input, &key);
                         }
                         _ => {} // thinking: hidden, as for Claude Code
@@ -250,6 +259,13 @@ impl ConversationParser {
             }
             Some("toolResult") => {
                 let Some(call) = json::str_(m.get("toolCallId")) else { return };
+                if let Some(at) = self.question_at.remove(call) {
+                    if let ItemKind::Question(q) = &self.done[at].kind {
+                        let state = questions::omp_state(q, json::bool_(m.get("isError")).unwrap_or(false), m.get("details"));
+                        self.set_question_state(at, state);
+                    }
+                    return;
+                }
                 let offset = self.line_offset;
                 if let Some(c) = self.call_by_id.get_mut(call) {
                     c.output = Some(result_text_cut(m.get("content")));

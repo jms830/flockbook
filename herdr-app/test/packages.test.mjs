@@ -280,6 +280,27 @@ test("Flockbook Chat in a split tab: a terminal that needs you opens under its c
   assert.deepEqual(directions(), ["down", "up", "down"]);
 });
 
+test("Flockbook Chat in a layout: on a tab with no agent the key says so, and opens no tab", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  splitTab(); fake.agents = []; key(Main);
+  assert.deepEqual([log.run, log.notify.length], [[], 1]);
+});
+
+test("Flockbook Chat in a split tab: with an omp question on a card, the terminal opens only for the answer", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  splitTab(); fake.agents[0].status = "blocked"; fake.props = { view: "chat", agent: "a1", pair: "1" };
+  const m = new Main(); m.init({}, fakeCx());
+  const say = (e) => { m.view = { cards: { byAgent: new Map([["a1", e]]) } }; return m.needsTerminal("a1"); };
+  assert.equal(say({ card: null, at: 0, busy: false }), false, "no word about a card yet");
+  const at = Date.now() + 1;
+  assert.equal(say({ card: null, at, busy: false }), true, "no card: the question is in the terminal");
+  assert.equal(say({ card: { kind: "approval" }, at, busy: false }), true, "read from the screen");
+  const card = { kind: "question", question: { agent: "omp" } };
+  assert.equal(say({ card, at, busy: false }), false);
+  m.answering = true; assert.equal(say({ card, at, busy: false }), true);
+  fake.agents[0].status = "working"; assert.equal(say({ card, at, busy: false }), false);
+});
+
 test("Flockbook Chat in a split tab: after a restart each chat keeps its own agent", async () => {
   const { PairedPane, chatPane, KEY_PAIRED, KEY_PAIRS } = await import(`${CHAT}chatview.js`);
   splitTab(); const all = [...fake.panes, { pane: "c1", tab: "tb1", mod: "flockbook-chat" }, { pane: "c2", tab: "tb1", mod: "flockbook-chat" }];
