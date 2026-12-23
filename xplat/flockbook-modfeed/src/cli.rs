@@ -72,7 +72,7 @@ impl Run {
 /// Where a search text is (the value after `--q`, `search` only): never taken for an option, so "find --before"
 /// is a text. Other commands parse as before (a `send` text that says "--q" must not hide `--expect-kind`).
 fn text_slot(cmd: &str, args: &[String]) -> Option<usize> {
-    if cmd != "search" {
+    if !matches!(cmd, "search" | "btw") {
         return None;
     }
     args.iter().position(|a| a == "--q").map(|i| i + 1)
@@ -97,7 +97,7 @@ For you:
 For the mod (JSON Lines on stdout, docs/protocol.md in the mod folder):
   version, feed, status, card, approve, answer, send, paste-image, helper, update-check, queue,
   phone, commands, glance, summary, summary-models, summary-usage, resources, open-check, search,
-  picture, interrupt, serve
+  picture, interrupt, btw, serve
 ";
 
 pub fn run(argv: &[String]) -> String {
@@ -112,7 +112,7 @@ pub fn run(argv: &[String]) -> String {
     r.out.emit_value(json!({"type": "header", "protocol": PROTOCOL_VERSION, "sidecar": SIDECAR_VERSION, "cmd": cmd}));
     match cmd.as_str() {
         "version" => {
-            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt"], "release": update::release()}));
+            r.out.emit_value(json!({"type": "version", "commands": ["version", "feed", "status", "card", "approve", "answer", "send", "paste-image", "helper", "update-check", "queue", "phone", "commands", "glance", "summary", "summary-models", "summary-usage", "resources", "open-check", "search", "picture", "quota", "history", "history-show", "pr-status", "statusline", "interrupt", "btw"], "release": update::release()}));
             r.finish(true)
         }
         "open-check" => {
@@ -341,7 +341,7 @@ pub fn run(argv: &[String]) -> String {
             }
             r.finish(true)
         }
-        "feed" | "status" | "card" | "approve" | "answer" | "send" | "interrupt" | "queue" | "commands" | "summary" | "resources" | "search" => {
+        "feed" | "status" | "card" | "approve" | "answer" | "send" | "interrupt" | "queue" | "commands" | "summary" | "resources" | "search" | "btw" => {
             let Some(terminal) = opt("--terminal") else { return r.fail("usage", &format!("{cmd} needs --terminal <addr>")) };
             let cache_path = opt("--cache").map(PathBuf::from);
             let cache_url = cache_path.as_deref();
@@ -413,6 +413,12 @@ pub fn run(argv: &[String]) -> String {
                         }
                         Err((code, message)) => r.fail(code, &message),
                     };
+                }
+                "btw" => {
+                    // Reads only: what omp saved for `--q` asked at or after `--since` (ms). No log: nothing found yet.
+                    let (Some(q), Some(since)) = (opt("--q").filter(|q| !q.trim().is_empty()), opt("--since").and_then(|s| s.parse().ok())) else { return r.fail("usage", "btw needs --q <question> and --since <ms>") };
+                    r.out.emit_value(log.map(|l| crate::btw::read(l, &q, since)).unwrap_or_else(|| json!({"type": "btw", "found": false})));
+                    return r.finish(true);
                 }
                 "commands" => {
                     // Per agent kind (Claude Code, Codex, pi, agy, omp, grok); other agents get an empty list. Files only, in the

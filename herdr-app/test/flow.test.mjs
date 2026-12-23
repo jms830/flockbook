@@ -133,6 +133,36 @@ test("a message that did not go out is back in the box, not under the list", asy
   assert.equal(v.composer.input.value(), "hello");
   assert.equal(byId(v.render(cx), "outbox"), null);
 });
+test("/btw to omp: the chat shows omp's saved answer under the list; another message takes it away; other agents are not asked", async () => {
+  answers.version = () => [{ type: "version", commands: ["feed", "send", "queue", "btw"] }];
+  answers.feed = () => [{ type: "log", agent: "omp", path: "/l/a.jsonl", start: 0, size: 10, cursor: "2.x" }, { type: "splice", at: 0, count: rows.length }, ...rows];
+  let saved = { type: "btw", found: false };
+  answers.btw = () => [saved];
+  const cx = fakeCx(); const v = new ChatView(cx); await cx.settle();
+  v.tick(cx); await cx.settle();
+  v.render(cx); v.composer.input.set_value("/btw what is 2+2");
+  await v.composer.submit(cx);
+  assert.equal(ran("send")[0][4], "/btw what is 2+2");
+  assert.match(textOf(byId(v.render(cx), "btw")), /\/btw what is 2\+2.*Waiting for omp's answer/s);
+  const look = async () => { v.btw.of("t1").askedAt = 0; v.tick(cx); await cx.settle(); };
+  await look();
+  saved = { type: "btw", found: true, status: "running", answer: "" };
+  await look();
+  assert.match(textOf(byId(v.render(cx), "btw")), /Waiting/, "still running: no answer yet");
+  saved = { type: "btw", found: true, status: "complete", answer: "4" };
+  await look();
+  assert.match(textOf(byId(v.render(cx), "btw")), /\/btw what is 2\+2.*4$/s);
+  const q = ran("btw").at(-1);
+  assert.deepEqual([q[2], q[q.indexOf("--q") + 1]], ["t1", "what is 2+2"]);
+  assert.ok(Number(q[q.indexOf("--since") + 1]) > 0);
+  v.render(cx); v.composer.input.set_value("thanks"); await v.composer.submit(cx);
+  assert.equal(byId(v.render(cx), "btw"), null);
+  // A /btw to another agent kind is not looked for.
+  answers.feed = () => [{ type: "log", agent: "claude", path: "/l/a.jsonl", start: 0, size: 10, cursor: "2.y" }, { type: "splice", at: 0, count: rows.length }, ...rows];
+  const w = new ChatView(cx); await cx.settle(); w.tick(cx); await cx.settle();
+  w.render(cx); w.composer.input.set_value("/btw hello"); await w.composer.submit(cx);
+  assert.equal(byId(w.render(cx), "btw"), null);
+});
 test("outbox: the same text again is a new message; two of them take two rows; it never stays for good", () => {
   const o = new Outbox(), old = [user("a", "go on")];
   const m = o.add("t1", "go on", "go on", old, 0), n = o.add("t1", "go on", "go on", old, 0);

@@ -127,6 +127,8 @@ export const interrupt = (terminal, seen = null) => call("interrupt", ["--termin
   ...(seen?.agent ? ["--expect-kind", seen.agent] : []), ...(seen?.path ? ["--expect-path", seen.path] : []), "--cache", cachePath()]);
 // The agent's own queue: messages it has not taken yet (docs/protocol.md, queued). Reads only.
 export const queue = (terminal) => call("queue", ["--terminal", terminal, "--cache", cachePath()]);
+// omp's saved answer to a `/btw <question>` sent at or after `since` (ms). Reads only; Rust helper (hasCommand("btw")).
+export const btw = (terminal, question, since) => call("btw", ["--terminal", terminal, "--q", question, "--since", String(since), "--cache", cachePath()]);
 
 // The sidecar's "changed" reply when another agent took the pane: nothing was sent.
 export const AGENT_CHANGED = "Another agent is in this pane now. Nothing was sent.";

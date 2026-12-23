@@ -29,6 +29,7 @@ import { button, danger, emptyScreen, fill, tile, mono } from "./ui.js";
 import { HelperUI, isRemoteProblem } from "./helpercard.js";
 import { pollGlance, glanceOn, glanceFor, glancedAt, seenFor, markSeen, summaryFor } from "./glance.js";
 import { outboxView } from "./outbox.js";
+import { Btw, btwView } from "./btw.js";
 import { arrive, sinceLeft, sinceCard } from "./since.js";
 import { KEY_JUMP, KEY_INPUT_H, term, readingLayout } from "./resources.js";
 import { openViewer } from "./viewer.js";
@@ -114,7 +115,8 @@ export class ChatView {
     this.composer = new Composer(cx);
     this.composer.seen = (address) => { const f = this.feeds.get(address); return f ? { agent: f.agent ?? null, path: f.path ?? null } : null; };
     this.composer.rows = (address) => { const f = this.feeds.get(address); return f ? liveRows(f) : []; };
-    this.composer.onSent = (address) => { if (address === this.address) this.lastPoll = 0; };
+    this.btw = new Btw();
+    this.composer.onSent = (address, text, at) => { this.btw.sent(address, text, this.feeds.get(address)?.agent, at); if (address === this.address) this.lastPoll = 0; };
     this.stopSeen = shared(KEY_STOP)?.at;   // a ⌘. from before this copy is done
     this.top = {}; if (!alone) startTop(cx, this.top, "chat");
     // Thumbnails (pictures.js): asked of the helper from tick, at most 2 at a time.
@@ -262,10 +264,11 @@ export class ChatView {
     // On the way in, the glance is asked now, not after the usual wait.
     if (screen === "chat") { const force = Boolean(this.arriving) && this.forced !== this.arriving; if (force) this.forced = this.arriving; cx.spawn((cx) => pollGlance(cx, force)); this.see(cx); }
     cx.spawn((cx) => this.composer.pollStatus(cx));
-    const waiting = this.composer.outbox.of(this.address).length;
+    const waiting = `${this.composer.outbox.of(this.address).length}${this.btw.of(this.address)?.state ?? ""}`;
     // A bubble under the list came or went: the list's height with it.
     if (waiting !== this.waiting) { this.waiting = waiting; if (this.follow) this.toNewest(); }
     cx.spawn((cx) => this.composer.tick(cx));
+    cx.spawn((cx) => this.btw.poll(cx, this.address));
     const agent = currentAgent();
     const due = this.cardsDue; this.cardsDue = false;
     cx.spawn((cx) => this.cards.poll(cx, this.address, wanted(agent, this.feed() ? liveRows(this.feed()) : null), due));
@@ -673,8 +676,9 @@ export class ChatView {
 
   // What you sent and the log does not have yet, under the list in the reading column.
   onTheWay(t) {
-    const items = this.composer.outbox.of(this.address);
-    return items.length ? h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(outboxView(items, t, this.colWidth()))) : null;
+    const items = this.composer.outbox.of(this.address), a = this.btw.of(this.address);
+    const col = (el) => h_flex().w_full().pt(8).justify_center().child(div().w(this.colWidth()).child(el));
+    return items.length || a ? v_flex().w_full().child(a ? col(btwView(a, t)) : div()).child(items.length ? col(outboxView(items, t, this.colWidth())) : div()) : null;
   }
 
   // On its own with no agent: the agents to read, one row each; a click binds this tab to it. Its agent gone:
