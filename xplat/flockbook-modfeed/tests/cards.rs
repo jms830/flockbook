@@ -289,3 +289,88 @@ fn wrapper_child_restart_drops_stale_log_cache() {
     assert_eq!(fake.calls("terminal.send").len(), sends_before);
     assert_eq!(fake.keys().len(), keys_before);
 }
+
+/// omp under a shell (`sh -c omp`: hc reports the shell as the foreground): the card's buttons work for the run the
+/// card was read from, and for no other program that comes into the terminal.
+#[test]
+fn omp_under_a_shell_answers_only_the_run_it_read() {
+    use herdr_core::hc::TreeCheck;
+    use herdr_core::resolver::{Proc, ProcessSource};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let base_ms: i64 = 1_794_500_000_000;
+    let proc_at = |pid: i32, ppid: i32, ms: i64, line: &str| Proc {
+        pid,
+        ppid,
+        start: chrono::DateTime::from_timestamp_millis(ms).unwrap(),
+        line: line.into(),
+        argv: vec![],
+    };
+    let shell = proc_at(500, 400, base_ms, "sh -c omp");
+    let procs = Arc::new(Mutex::new(vec![shell.clone(), proc_at(501, 500, base_ms + 1000, "omp")]));
+    struct DynProcs(Arc<Mutex<Vec<Proc>>>);
+    impl ProcessSource for DynProcs {
+        fn processes(&self) -> Vec<Proc> {
+            self.0.lock().unwrap().clone()
+        }
+        fn open_files(&self, _: &[i32]) -> Vec<String> {
+            vec![]
+        }
+    }
+    let epoch = Arc::new(AtomicU64::new(0));
+    let (alive, born) = (procs.clone(), epoch.clone());
+    let check = Arc::new(
+        TreeCheck::with_hooks(
+            Arc::new(DynProcs(procs.clone())),
+            Arc::new(std::time::Instant::now),
+            Arc::new(move |pid| alive.lock().unwrap().iter().any(|p| p.pid == pid).then(|| born.load(Ordering::SeqCst) + pid as u64)),
+        )
+        .with_group(Arc::new(|_| Some(500))),
+    );
+
+    let fake = FakeHc::start();
+    let mut term = terminal("t1", &["sh", "-c", "omp"], Some(500), Some("blocked"), Some("permission"));
+    term["foreground"] = json!({"name": "sh", "argv": ["sh", "-c", "omp"], "pid": 500});
+    term["status"]["app"] = json!("omp");
+    term["status_ms"] = json!(base_ms + 2000);
+    fake.set_terminals(vec![term]);
+    let panel = "╭─ Allow tool: bash ───────────────────────────────╮\n│ Command: echo one │\n│ ❯ Approve │\n│   Approve bash for this session │\n│   Deny │\n├───────────────────────────────────────────────────┤\n│ ↑/↓ choose · ⏎ select · Ctrl+⏎/Ctrl+Q approve · ⎋ deny · Ctrl+O details · type to deny and steer │\n╰───────────────────────────────────────────────────╯\n ⠸ 0s > Fixture";
+    fake.set_screen("t1", panel);
+    let hc = HcClient::new(HcSession::new(&fake.path), 10, 60).with_wrapper(check);
+
+    let read = pane_of(&hc, "t1");
+    assert!(read.agent.as_ref().and_then(|a| a.process.as_deref()).is_some(), "omp under the shell has an identity");
+    let card = cards::card(&read, &hc, None, false, None);
+    let request = card.request.clone().expect("the card is read from the screen");
+    assert_eq!(card.process, read.agent.as_ref().and_then(|a| a.process.clone()), "the card names the program it was read from");
+    assert!(cards::not_the_card_agent(&read, card.process.as_deref()).is_none() && cards::not_the_card_agent(&read, None).is_none());
+
+    // The run the card was read from, still there: the key goes.
+    let sent = cards::approve(&read, &hc, None, &request, true, None);
+    assert_eq!(sent.result, "sent", "{sent:?}");
+    assert_eq!(fake.keys().last(), Some(&vec!["ctrl+q".to_string()]));
+    let went = fake.keys().len();
+
+    // Gone and back: another omp run in the same shell, with the same prompt on screen. Nothing goes out for the old card.
+    *procs.lock().unwrap() = vec![shell.clone(), proc_at(509, 500, base_ms + 3000, "omp")];
+    let again = cards::approve(&read, &hc, None, &request, true, None);
+    assert_eq!(again.result, "changed", "{again:?}");
+    // `approve --expect-process` in a helper of its own: the new run is read fresh and is not the card's.
+    let now = pane_of(&hc, "t1");
+    assert_eq!(cards::not_the_card_agent(&now, card.process.as_deref()).map(|d| d.result), Some("changed".into()));
+    // The new run's pid is the old one's again, but it started later.
+    epoch.store(10_000, Ordering::SeqCst);
+    *procs.lock().unwrap() = vec![shell.clone(), proc_at(501, 500, base_ms + 3000, "omp")];
+    let reused = cards::approve(&read, &hc, None, &request, true, None);
+    assert_eq!(reused.result, "changed", "{reused:?}");
+
+    // omp exited: the shell prompt is in front, the status still says omp. Even if the old prompt text lingered on
+    // screen, no identity is left to send to.
+    *procs.lock().unwrap() = vec![shell.clone()];
+    let exited = cards::approve(&read, &hc, None, &request, true, None);
+    assert_eq!(exited.result, "changed", "{exited:?}");
+    let bare = pane_of(&hc, "t1");
+    assert_eq!(cards::not_the_card_agent(&bare, card.process.as_deref()).map(|d| d.result), Some("no-identity".into()));
+    assert_eq!(fake.keys().len(), went, "no key reached the terminal after the first");
+}

@@ -49,6 +49,10 @@ pub struct Card {
     /// Approval: omp's panel offers "approve for this session" and the helper can pick it (`approve --session`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<bool>,
+    /// The program the card was read from (the key gate's identity, opaque). `approve` / `answer` `--expect-process`
+    /// hands it back: another program or another run of the agent by then gets nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
 }
 
 impl Card {
@@ -123,6 +127,11 @@ pub fn refused(pane: &Pane) -> Done {
     } else {
         no_identity()
     }
+}
+/// `--expect-process`: refused (nothing sent) unless the pane's agent is the program the card was read from.
+pub fn not_the_card_agent(pane: &Pane, expect: Option<&str>) -> Option<Done> {
+    let now = pane.agent.as_ref().and_then(|a| a.process.as_deref());
+    expect.filter(|e| now != Some(*e)).map(|_| if now.is_none() { no_identity() } else { agent_changed() })
 }
 /// An answer the key gate stopped. Another agent, or no identity: as `refused`. The same agent with another screen
 /// (a render that never came, or another question): its own result, and "nothing was sent" only when no key went.
@@ -302,6 +311,7 @@ pub fn card_with_question<S: PaneScreen + ?Sized>(
                 tool: Some(tool),
                 answered: claimed.then_some(true),
                 session: session.then_some(true),
+                process: pane.agent.as_ref().and_then(|a| a.process.clone()),
                 ..Default::default()
             }
         }
@@ -314,6 +324,7 @@ pub fn card_with_question<S: PaneScreen + ?Sized>(
                 question: row.question,
                 unread: Some(q.unread()),
                 blocked: review_note(&q, answers),
+                process: pane.agent.as_ref().and_then(|a| a.process.clone()),
                 ..Default::default()
             }
         }

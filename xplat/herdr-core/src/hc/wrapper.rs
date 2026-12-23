@@ -17,15 +17,16 @@ struct CacheKey {
     created: i64,
     kind: String,
     status_ms: i64,
+    shell: bool,
 }
 
 impl CacheKey {
     fn of(ask: &WrapperAsk) -> Self {
-        CacheKey { fg_pid: ask.fg_pid, created: ask.created, kind: ask.kind.clone(), status_ms: ask.status_ms }
+        CacheKey { fg_pid: ask.fg_pid, created: ask.created, kind: ask.kind.clone(), status_ms: ask.status_ms, shell: ask.shell }
     }
 
     fn matches(&self, ask: &WrapperAsk) -> bool {
-        self.fg_pid == ask.fg_pid && self.created == ask.created && self.kind == ask.kind && self.status_ms == ask.status_ms
+        self.fg_pid == ask.fg_pid && self.created == ask.created && self.kind == ask.kind && self.status_ms == ask.status_ms && self.shell == ask.shell
     }
 }
 
@@ -43,6 +44,8 @@ pub struct TreeCheck {
     source: Arc<dyn ProcessSource>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     probe: Arc<dyn Fn(i32) -> Option<u64> + Send + Sync>,
+    /// `group(pid)`: the pid's process group while it runs and is its terminal's foreground group; `None` otherwise.
+    group: Arc<dyn Fn(i32) -> Option<i32> + Send + Sync>,
     entries: Mutex<HashMap<String, CacheEntry>>,
 }
 
@@ -60,7 +63,13 @@ impl TreeCheck {
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
         probe: Arc<dyn Fn(i32) -> Option<u64> + Send + Sync>,
     ) -> Self {
-        TreeCheck { source, now, probe, entries: Mutex::new(HashMap::new()) }
+        TreeCheck { source, now, probe, group: Arc::new(foreground_group), entries: Mutex::new(HashMap::new()) }
+    }
+
+    /// Another group probe (tests).
+    pub fn with_group(mut self, group: Arc<dyn Fn(i32) -> Option<i32> + Send + Sync>) -> Self {
+        self.group = group;
+        self
     }
 
     fn lookup<'a>(&self, ask: &WrapperAsk, load_procs: impl FnOnce() -> Cow<'a, [Proc]>) -> Option<i32> {
@@ -69,7 +78,10 @@ impl TreeCheck {
             let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             match entries.get(&ask.address) {
                 Some(CacheEntry::Yes { key, agent_pid, start, at })
-                    if key.matches(ask) && now.saturating_duration_since(*at) <= YES_TTL && (self.probe)(*agent_pid) == Some(*start) =>
+                    if key.matches(ask)
+                        && now.saturating_duration_since(*at) <= YES_TTL
+                        && (self.probe)(*agent_pid) == Some(*start)
+                        && (!ask.shell || (self.group)(*agent_pid) == Some(ask.fg_pid)) =>
                 {
                     Some(Some(*agent_pid))
                 }
@@ -87,7 +99,10 @@ impl TreeCheck {
         let found = resolver::agent_in_tree(ask.fg_pid, &ask.kind, &procs, false)
             .filter(|agent| ask.status_ms.saturating_add(1000) >= agent.start.timestamp_millis())
             .map(|agent| agent.pid)
-            .filter(|&pid| pid > 0);
+            .filter(|&pid| pid > 0)
+            // A shell in front: the agent must be in the shell's own group, which is the terminal's foreground
+            // group. Another group (a job the shell put aside, stopped or not) never reads the keys.
+            .filter(|&pid| !ask.shell || (self.group)(pid) == Some(ask.fg_pid));
 
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(agent_pid) = found {
@@ -124,11 +139,19 @@ impl AgentCheck for TreeSnapshot<'_> {
     fn agent_under(&self, ask: &WrapperAsk) -> Option<i32> {
         self.tree.lookup(ask, || Cow::Borrowed(self.procs.get_or_init(|| self.tree.source.processes()).as_slice()))
     }
+
+    fn agent_start(&self, pid: i32) -> Option<u64> {
+        (self.tree.probe)(pid)
+    }
 }
 
 impl AgentCheck for TreeCheck {
     fn agent_under(&self, ask: &WrapperAsk) -> Option<i32> {
         self.lookup(ask, || Cow::Owned(self.source.processes()))
+    }
+
+    fn agent_start(&self, pid: i32) -> Option<u64> {
+        (self.probe)(pid)
     }
 
     fn snapshot(&self) -> Option<Box<dyn AgentCheck + '_>> {
@@ -178,6 +201,43 @@ fn pid_start(_pid: i32) -> Option<u64> {
     None
 }
 
+/// `/proc/<pid>/stat`: the process group (field 5) while the process runs (not stopped, not a zombie) and its
+/// terminal's foreground group (field 8) is that group.
+#[cfg(target_os = "linux")]
+fn foreground_group(pid: i32) -> Option<i32> {
+    if pid <= 0 {
+        return None;
+    }
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+    if matches!(*fields.first()?, "Z" | "X" | "x" | "T" | "t") {
+        return None;
+    }
+    let (pgrp, tpgid): (i32, i32) = (fields.get(2)?.parse().ok()?, fields.get(5)?.parse().ok()?);
+    (pgrp > 0 && pgrp == tpgid).then_some(pgrp)
+}
+
+#[cfg(target_os = "macos")]
+fn foreground_group(pid: i32) -> Option<i32> {
+    if pid <= 0 {
+        return None;
+    }
+    // SAFETY: as in `pid_start`.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+    if n != size || info.pbi_status == libc::SZOMB || info.pbi_status == libc::SSTOP {
+        return None;
+    }
+    (info.pbi_pgid > 0 && info.pbi_pgid == info.e_tpgid).then_some(info.pbi_pgid as i32)
+}
+
+/// No group probe here: omp under a shell gets no identity (fail closed).
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn foreground_group(_pid: i32) -> Option<i32> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,7 +283,7 @@ mod tests {
     }
 
     fn ask(addr: &str, fg_pid: i32, status_ms: i64) -> WrapperAsk {
-        WrapperAsk { address: addr.into(), fg_pid, created: 1, kind: "claude".into(), status_ms }
+        WrapperAsk { address: addr.into(), fg_pid, created: 1, kind: "claude".into(), status_ms, shell: false }
     }
 
     fn fake_clock() -> (Arc<Mutex<Duration>>, Arc<dyn Fn() -> Instant + Send + Sync>) {
@@ -345,6 +405,14 @@ mod tests {
         assert_eq!(pid_start(me), a, "the same start each time");
         assert_eq!(pid_start(0), None);
         assert_eq!(pid_start(i32::MAX), None);
+    }
+
+    /// The group probe gives nothing for no process and for one that is not there.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn foreground_group_needs_a_running_process() {
+        assert_eq!(foreground_group(0), None);
+        assert_eq!(foreground_group(i32::MAX), None);
     }
 
     /// Codex: "the identity can outlive the agent". The agent exits inside 10 s and its pid is reused (or it is a
