@@ -21,6 +21,7 @@
 //!                            (messages that hold the text, newest first, one part per call; read only)
 //!   flockbook-modfeed open-check --path <file>   (the real file a doc opens, links followed; one `openable` line; read only)
 //!   flockbook-modfeed send   --terminal <addr> --text <s> [--file <path>]... [--expect-kind <k>] [--expect-path <log>]
+//!   flockbook-modfeed approve|answer --terminal <addr> --request <id> ... [--expect-process <card's process>]
 //!   flockbook-modfeed helper install --machine <m> --sha256 <hex>   (the helper on another machine; after the user's yes)
 //!   flockbook-modfeed helper remove --machine <m>
 //!   flockbook-modfeed statusline [state|on|off]   (Flockbook's status line wrapper in Claude Code's settings, for its
@@ -458,7 +459,8 @@ pub fn run(argv: &[String]) -> String {
                     let Some(request) = opt("--request") else {
                         return r.fail("usage", "approve needs --request <id> and one of --allow, --deny, --session");
                     };
-                    let d = cards::approve_as(&found.pane, &client, log, &request, answer, cache_url);
+                    let d = cards::not_the_card_agent(&found.pane, opt("--expect-process").as_deref())
+                        .unwrap_or_else(|| cards::approve_as(&found.pane, &client, log, &request, answer, cache_url));
                     r.out.emit(&d);
                     return r.finish(true);
                 }
@@ -466,7 +468,8 @@ pub fn run(argv: &[String]) -> String {
                     let (Some(request), Some(answers)) = (opt("--request"), opt("--answers").and_then(|a| cards::parse_answers(&a))) else {
                         return r.fail("usage", "answer needs --request <id> and --answers <json>");
                     };
-                    let d = cards::answer(&found.pane, &client, log, &request, &answers);
+                    let d = cards::not_the_card_agent(&found.pane, opt("--expect-process").as_deref())
+                        .unwrap_or_else(|| cards::answer(&found.pane, &client, log, &request, &answers));
                     r.out.emit(&d);
                     return r.finish(true);
                 }

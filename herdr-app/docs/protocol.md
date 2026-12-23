@@ -46,9 +46,9 @@ does not download; `install-isolated.sh` copies the sidecar in.
 | `feed` | `--terminal <addr>` `[--cursor <c>]` `[--cache <file>]` `[--pictures]` | `log`, then `unchanged`, or `splice` and `row`s |
 | `search` | `--terminal <addr> --q <text>` `[--before <offset> --path <log>]` `[--bytes <n>]` `[--limit <n>]` `[--cache <file>]` (Rust sidecar only); `--ready` instead of `--q`: no hits, but the next search in this log is quick | `hit`s, newest first; `end` has `path`, `before`, `size`, `hits`, `more`, `capped` |
 | `status` | `--terminal <addr>` `[--cache <file>]` | `status` |
-| `card` | `--terminal <addr>` `[--answers <json>]` `[--cache <file>]` | `card` |
-| `approve` | `--terminal <addr> --request <id> --allow\|--deny` `[--cache <file>]` | `done` |
-| `answer` | `--terminal <addr> --request <id> --answers <json>` `[--cache <file>]` | `done` |
+| `card` | `--terminal <addr>` `[--answers <json>]` `[--cache <file>]` | `card` (the Rust sidecar adds `process`: what program the card was read from, opaque) |
+| `approve` | `--terminal <addr> --request <id> --allow\|--deny` `[--expect-process <card.process>]` `[--cache <file>]` | `done` (with `--expect-process`, the Rust sidecar sends nothing unless that program is still in the terminal: `changed`, or `no-identity` when it cannot tell) |
+| `answer` | `--terminal <addr> --request <id> --answers <json>` `[--expect-process <card.process>]` `[--cache <file>]` | `done` (as `approve`) |
 | `send` | `--terminal <addr> --text <s>` `[--file <path>]…` `[--expect-kind <agent>]` `[--expect-path <log>]` `[--cache <file>]` | `done` (`changed` when the terminal now runs another agent or conversation than the expected one; nothing is sent. Its message says "new conversation" when the same agent process wrote the expected log, e.g. after `/clear`. With `--cache` the log is looked up again and written to the cache, so the next `feed` reads it) |
 | `interrupt` | `--terminal <addr>` `[--expect-kind <agent>]` `[--expect-path <log>]` `[--cache <file>]` (Rust sidecar only) | `done`: `sent`, `not-working`, `unsupported`, `changed`, `no-identity`, `unconfirmed` or `failed`. Presses Escape once, for Claude Code, Codex, pi and omp, and only while the agent works (read again right before the key) |
 | `queue` | `--terminal <addr>` `[--cache <file>]` (Rust sidecar only; `serve` and other machines) | `queued` |

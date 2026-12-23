@@ -168,12 +168,20 @@ pub struct WrapperAsk {
     pub created: i64,
     pub kind: String,
     pub status_ms: i64,
+    /// The foreground program is a shell: the agent runs in the shell's own process group (no job control).
+    pub shell: bool,
 }
 
 /// Resolves the running agent pid under a wrapper foreground process. Implementations must fail closed (`None`)
 /// when uncertain.
 pub trait AgentCheck {
     fn agent_under(&self, ask: &WrapperAsk) -> Option<i32>;
+
+    /// The start of a running agent pid, as the check reads it: with the pid, what tells one run from the next
+    /// even when the kernel hands the pid out again. `None`: unknown, so no identity that depends on it.
+    fn agent_start(&self, _pid: i32) -> Option<u64> {
+        None
+    }
 
     /// Returns a check scoped to one snapshot so implementations can share a single process-table read across all
     /// wrapper terminals in that snapshot.
@@ -215,7 +223,10 @@ fn foreground_is_shell(t: &Term) -> bool {
 
 /// The agent's process for a key gate: the foreground pid when the foreground program is the agent; with no
 /// foreground read, the terminal's pid only when the terminal's own program is the agent; else, when a wrapper
-/// passes W1-W4 and `check` verifies W5-W6, `<fg_pid>/<agent_pid>@<created>`. Anything else: None, so keys fail closed.
+/// passes W1-W4 and `check` verifies W5-W6, `<fg_pid>/<agent_pid>@<created>`. omp under a shell that is in front
+/// (a shell without job control keeps the agent in its own group, so hc reports the shell) gets the same path, with
+/// the agent in that group as W4 and its start in the value: `<fg_pid>/<agent_pid>+<start>@<created>`. Anything
+/// else: None, so keys fail closed.
 pub fn process_with(t: &Term, k: Option<&str>, check: &dyn AgentCheck) -> Option<String> {
     let k = k?;
     let has_foreground = t.fg_pid.is_some() || t.fg_name.is_some() || !t.fg_argv.is_empty();
@@ -233,8 +244,10 @@ pub fn process_with(t: &Term, k: Option<&str>, check: &dyn AgentCheck) -> Option
         return None;
     }
 
-    // Wrapper path (W1-W4): local terminal, status.app matches kind, fg_pid > 0 and status_ms present, non-shell foreground.
-    if kind_from_app(t.status_app.as_deref()) != Some(k) || t.address.contains('/') || foreground_is_shell(t) {
+    // Wrapper path (W1-W4): local terminal, status.app matches kind, fg_pid > 0 and status_ms present, non-shell foreground
+    // (omp alone may have a shell in front, with the group proof in `check`).
+    let shell = foreground_is_shell(t);
+    if kind_from_app(t.status_app.as_deref()) != Some(k) || t.address.contains('/') || (shell && k != "omp") {
         return None;
     }
     let fg_pid = t.fg_pid.filter(|&p| p > 0).and_then(|p| i32::try_from(p).ok())?;
@@ -245,8 +258,13 @@ pub fn process_with(t: &Term, k: Option<&str>, check: &dyn AgentCheck) -> Option
         created: t.created,
         kind: k.into(),
         status_ms,
+        shell,
     };
     let agent_pid = check.agent_under(&ask).filter(|&p| p > 0)?;
+    if shell {
+        let start = check.agent_start(agent_pid)?;
+        return Some(format!("{fg_pid}/{agent_pid}+{start}@{}", t.created));
+    }
     Some(format!("{fg_pid}/{agent_pid}@{}", t.created))
 }
 
@@ -696,5 +714,122 @@ mod tests {
         let chk = tree_with(vec![proc_(600, 400, base_ms, "script claude"), proc_(601, 600, base_ms + 1000, "claude")]);
         let wrapped = term(fg(json!(["script", "claude"])), zsh, Some("claude-code"));
         assert_eq!(process_with(&wrapped, Some("claude"), &chk).as_deref(), Some("600/601@7"));
+    }
+}
+
+#[cfg(test)]
+mod omp_in_shell_tests {
+    use super::*;
+    use crate::resolver::Proc;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    const BASE_MS: i64 = 1_794_500_000_000;
+
+    struct Procs(Vec<Proc>);
+    impl crate::resolver::ProcessSource for Procs {
+        fn processes(&self) -> Vec<Proc> {
+            self.0.clone()
+        }
+        fn open_files(&self, _: &[i32]) -> Vec<String> {
+            vec![]
+        }
+    }
+
+    fn proc_(pid: i32, ppid: i32, ms: i64, line: &str) -> Proc {
+        Proc { pid, ppid, start: chrono::DateTime::from_timestamp_millis(ms).unwrap(), line: line.into(), argv: vec![] }
+    }
+
+    /// `sh -c omp` in front: hc reports the shell (pid 500) as the foreground; omp runs below it.
+    fn term() -> Term {
+        Term::parse(&json!({
+            "address": "t1",
+            "argv": ["sh", "-c", "omp"],
+            "pid": 500,
+            "created_ms": 7,
+            "foreground": {"name": "sh", "argv": ["sh", "-c", "omp"], "pid": 500},
+            "status": {"state": "blocked", "app": "omp"},
+            "status_ms": BASE_MS + 2000
+        }))
+        .unwrap()
+    }
+
+    /// The tree's processes; every pid starts at `epoch + pid` (a new `epoch`: the kernel handed pids out again);
+    /// `group(pid)`: that pid's foreground group.
+    fn check(procs: Vec<Proc>, epoch: Arc<AtomicU64>, group: fn(i32) -> Option<i32>) -> crate::hc::wrapper::TreeCheck {
+        crate::hc::wrapper::TreeCheck::with_hooks(
+            Arc::new(Procs(procs)),
+            Arc::new(std::time::Instant::now),
+            Arc::new(move |pid| Some(epoch.load(Ordering::SeqCst) + pid as u64)),
+        )
+        .with_group(Arc::new(group))
+    }
+
+    fn in_the_shells_group(_: i32) -> Option<i32> {
+        Some(500)
+    }
+
+    fn omp_under_shell(omp_pid: i32) -> Vec<Proc> {
+        vec![proc_(500, 400, BASE_MS, "sh -c omp"), proc_(omp_pid, 500, BASE_MS + 1000, "omp --approval-mode always-ask")]
+    }
+
+    #[test]
+    fn omp_under_a_shell_has_one_identity_per_run() {
+        let epoch = Arc::new(AtomicU64::new(0));
+        let id = |procs: Vec<Proc>, epoch: &Arc<AtomicU64>| process_with(&term(), Some("omp"), &check(procs, epoch.clone(), in_the_shells_group));
+
+        // The card read and the keys' re-read are two reads of the same run: the same value.
+        let first = id(omp_under_shell(501), &epoch);
+        assert_eq!(first.as_deref(), Some("500/501+501@7"));
+        assert_eq!(first, id(omp_under_shell(501), &epoch));
+
+        // omp exited and a new run started in the same shell: another pid.
+        assert_ne!(first, id(omp_under_shell(509), &epoch));
+
+        // The new run got the old pid back: its start differs, so the value does.
+        epoch.store(10_000, Ordering::SeqCst);
+        let reused = id(omp_under_shell(501), &epoch);
+        assert!(reused.is_some());
+        assert_ne!(first, reused);
+    }
+
+    #[test]
+    fn omp_under_a_shell_without_proof_has_no_identity() {
+        let epoch = Arc::new(AtomicU64::new(0));
+        let id = |procs: Vec<Proc>, group: fn(i32) -> Option<i32>| process_with(&term(), Some("omp"), &check(procs, epoch.clone(), group));
+
+        // omp exited: the shell prompt is in front, the status still says omp.
+        assert_eq!(id(vec![proc_(500, 400, BASE_MS, "sh -c omp")], in_the_shells_group), None);
+        // Another program took the terminal.
+        assert_eq!(id(vec![proc_(500, 400, BASE_MS, "sh"), proc_(502, 500, BASE_MS + 1000, "vim notes.md")], in_the_shells_group), None);
+        // omp is a job the shell put aside (its own group, or stopped): not what reads the terminal.
+        assert_eq!(id(omp_under_shell(501), |_| Some(501)), None);
+        assert_eq!(id(omp_under_shell(501), |_| None), None, "no group probe (Windows, a stopped or gone process)");
+        // The status is older than the omp run: not its report.
+        let late = vec![proc_(500, 400, BASE_MS, "sh -c omp"), proc_(501, 500, BASE_MS + 4000, "omp")];
+        assert_eq!(id(late, in_the_shells_group), None);
+        // Nothing to ask: no check, or a check that cannot read the agent's start.
+        assert_eq!(process_with(&term(), Some("omp"), &NoAgentCheck), None);
+        struct NoStart;
+        impl AgentCheck for NoStart {
+            fn agent_under(&self, _: &WrapperAsk) -> Option<i32> {
+                Some(501)
+            }
+        }
+        assert_eq!(process_with(&term(), Some("omp"), &NoStart), None);
+        // Another machine's terminal: never.
+        let mut remote = term();
+        remote.address = "box/t1".into();
+        assert_eq!(process_with(&remote, Some("omp"), &check(omp_under_shell(501), epoch.clone(), in_the_shells_group)), None);
+    }
+
+    #[test]
+    fn a_shell_in_front_is_for_omp_only() {
+        let mut t = term();
+        t.status_app = Some("claude-code".into());
+        let epoch = Arc::new(AtomicU64::new(0));
+        let c = check(vec![proc_(500, 400, BASE_MS, "sh -c claude"), proc_(501, 500, BASE_MS + 1000, "claude")], epoch, in_the_shells_group);
+        assert_eq!(process_with(&t, Some("claude"), &c), None);
     }
 }

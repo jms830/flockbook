@@ -53,6 +53,14 @@ test("approval card: Allow once sends approve --allow with the card's request, t
   assert.equal(c.view("t1", T), null);
 });
 
+test("approval card: the program the card was read from goes back with the key", async () => {
+  const cx = fakeCx(); const c = new Cards();
+  cardNow = { ...approval, process: "500/501+77@7" };
+  await c.poll(cx, "t1", true);
+  byId(c.view("t1", T), "card-allow")._h.on_click({}, cx); await cx.settle();
+  assert.deepEqual(acts[0].slice(0, 8), ["approve", "--terminal", "t1", "--request", "toolu_1", "--allow", "--expect-process", "500/501+77@7"]);
+});
+
 test("a waiting agent with nothing readable as a card: the chat says it waits in the terminal, on the second read", async () => {
   const cx = fakeCx(); const c = new Cards();
   cardNow = null;

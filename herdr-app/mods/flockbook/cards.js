@@ -219,13 +219,13 @@ export class Cards {
   }
 
   // `allow`: true, false, or "session" (omp's "approve for this session"; the card has it only when the screen offers it).
-  approve(cx, address, allow) { return this.act(cx, address, (c) => sidecar.approve(address, c.request, allow)); }
+  approve(cx, address, allow) { return this.act(cx, address, (c) => sidecar.approve(address, c.request, allow, c.process)); }
 
   answer(cx, address) {
     const e = this.entry(address);
     const answers = answersFor(e.card?.question, e.picks, e.others);
     if (!answers) return;
-    return this.act(cx, address, (c) => sidecar.answer(address, c.request, answers));
+    return this.act(cx, address, (c) => sidecar.answer(address, c.request, answers, c.process));
   }
 
   // The card for `address`, or null. `id` makes the ids unique when two views show one. An agent that
