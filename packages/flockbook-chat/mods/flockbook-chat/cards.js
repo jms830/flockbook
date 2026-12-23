@@ -130,8 +130,10 @@ export class Cards {
       }
       // A new card takes the keyboard (1-9, Enter), unless you are typing a reply.
       if (fresh && address === this.shown && this.focus && this.canFocus()) this.focus.focus();
-      // Two reads in a row without a card: the chat says the agent waits in the terminal (one may be the moment after an answer).
-      const miss = card ? 0 : Math.min(2, (e.miss ?? 0) + 1);
+      // Two reads in a row without a card while Herdr says the agent is blocked: the chat says it waits in the terminal
+      // (one may be the moment after an answer). A running tool call is a pending row in the log too, and is not waiting.
+      const blocked = (agents() ?? []).find((a) => a.address === address)?.status === "blocked";
+      const miss = card || !blocked ? 0 : Math.min(2, (e.miss ?? 0) + 1);
       if (miss !== e.miss) { e.miss = miss; if (miss !== 1) cx.notify(); }
       if (!e.read) { e.read = true; cx.notify(); }
     } finally { e.busy = false; }

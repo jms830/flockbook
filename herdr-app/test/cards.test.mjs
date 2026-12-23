@@ -80,6 +80,13 @@ test("a waiting agent with nothing readable as a card: the chat says it waits in
   assert.equal(c.view("t1", T), null);
 });
 
+test("a working agent with a running tool call (a pending row, no card) gets no waits-in-the-terminal box", async () => {
+  const cx = fakeCx(); const c = new Cards();
+  cardNow = null; fake.agents = [agent("t1", "working")];
+  for (let i = 0; i < 3; i++) await c.poll(cx, "t1", true, true);
+  assert.equal(c.view("t1", T), null);
+});
+
 test("Deny sends --deny; a changed card shows the new one with a note", async () => {
   const cx = fakeCx(); const c = new Cards();
   await c.poll(cx, "t1", true);
