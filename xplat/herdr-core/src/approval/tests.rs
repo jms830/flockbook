@@ -1007,3 +1007,125 @@ fn review5_approve_fresh_status() {
     let ap = respond_if_open(&f, "w1:p1", &id, true, "claude", true, None, Some(&KeyGate::new(Some(seen), Some(yes()))));
     assert!(ap == Ok(false) && f.sent().is_empty(), "r5 approve: the agent is not blocked now (stale 'blocked' from the check) -> no key");
 }
+
+// MARK: omp (screens from Ovis's fixtures, omp 18.10.4 and 18.13.2)
+
+const OMP_WIDE: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.13.2-unicode-wide.txt");
+const OMP_NARROW: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.13.2-unicode-narrow.txt");
+const OMP_GRANTS: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.13.2-unicode-wide-grants.txt");
+const OMP_ASCII_OLD: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.10.4-ascii-wide.txt");
+const OMP_ASCII: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.13.2-shape-box-ascii.txt");
+const OMP_NERD: &str = include_str!("../../tests/fixtures/omp/omp-approval-18.13.2-nerd-wide.txt");
+
+/// A panel as omp 18.13 draws it, with the cursor on menu row `at` and this hint.
+fn omp_panel(command: &str, at: usize, hint: &str) -> String {
+    let rows = ["Approve", "Approve bash for this session", "Deny"];
+    let mut l = vec!["╭─ Allow tool: bash (12s) ──────╮".to_string(), format!("│ Command: {command} │")];
+    for (i, r) in rows.iter().enumerate() {
+        l.push(format!("│ {} {r} │", if i == at { "❯" } else { " " }));
+    }
+    l.extend(["├───────────────────────────────┤".to_string(), format!("│ {hint} │"), "╰───────────────────────────────╯".into(), " ⠸ 0s > Fixture".into(), "╰─".into()]);
+    l.join("\n")
+}
+
+const OMP_HINT: &str = "↑/↓ choose · ⏎ select · Ctrl+⏎/Ctrl+Q approve · ⎋ deny · Ctrl+O details · type to deny and steer";
+const OMP_CUT_HINT: &str = "↑/↓ choose · ⏎ select · Ctrl+⏎/Ctrl+Q approve · ⎋ de…";
+
+#[test]
+fn omp_panel_is_read_in_every_preset() {
+    let b = omp_box(OMP_WIDE).expect("unicode, 18.13");
+    assert_eq!((b.title.as_str(), b.tool.as_str(), b.command.as_str(), b.cursor), ("Allow tool: bash", "bash", "ls -la", Some(0)));
+    assert_eq!(b.choices, ["Approve", "Approve bash for this session", "Deny"]);
+    // Allow is omp's own approve key (Ctrl+⏎ arrives as Enter, which would select the row), Deny its deny key.
+    assert_eq!((omp_key(&b, true).as_deref(), omp_key(&b, false).as_deref()), (Some("ctrl+q"), Some("Escape")));
+    for (name, screen) in [("ascii 18.10 (no menu)", OMP_ASCII_OLD), ("ascii 18.13", OMP_ASCII), ("Nerd Font", OMP_NERD), ("narrow", OMP_NARROW)] {
+        let b = omp_box(screen).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!((b.tool.as_str(), b.command.as_str()), ("bash", "ls -la"), "{name}");
+        assert_eq!(omp_key(&b, true).as_deref(), Some("ctrl+q"), "{name}");
+    }
+    // omp 18.10 draws no menu: both answers are keys
+    let old = omp_box(OMP_ASCII_OLD).unwrap();
+    assert!(old.choices.is_empty() && old.cursor.is_none() && omp_key(&old, false).as_deref() == Some("Escape"));
+    // A narrow pane cuts the hint: its deny key is not shown, so Deny is walked to on the menu.
+    let narrow = omp_box(OMP_NARROW).unwrap();
+    assert_eq!(omp_key(&narrow, false).as_deref(), Some("Down"));
+    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 2, OMP_CUT_HINT)).unwrap(), false).as_deref(), Some("Enter"));
+    assert_eq!(omp_key(&omp_box(&omp_panel("ls", 1, OMP_CUT_HINT)).unwrap(), false).as_deref(), Some("Down"));
+    assert!(omp_box(&omp_panel("ls", 0, OMP_HINT)).is_some_and(|b| b.title == "Allow tool: bash"), "the countdown is not in the title");
+    assert!(omp_box("╭─ Ask ──╮\n│ ❯ ○ a │\n╰────────╯").is_none() && omp_box("  ⎋ Working…\n ⠸ 0s > Fixture").is_none());
+}
+
+#[test]
+fn omp_panel_id_follows_the_call_not_the_cursor_or_the_countdown() {
+    let st = |s: &str, blocked: bool| st("omp", blocked, None, s, None, None);
+    let id = prompt_ids(&st(&omp_panel("ls", 0, OMP_HINT), true), true);
+    assert!(id.len() == 1 && id[0].starts_with("screen-"), "{id:?}");
+    assert_eq!(prompt_ids(&st(&omp_panel("ls", 2, OMP_HINT), true), true), id, "the cursor moves");
+    assert_eq!(prompt_ids(&st(&omp_panel("ls", 0, OMP_HINT).replace("(12s)", "(11s)"), true), true), id, "the countdown runs");
+    assert_ne!(prompt_ids(&st(&omp_panel("rm -rf x", 0, OMP_HINT), true), true), id, "another command");
+    assert!(prompt_ids(&st(&omp_panel("ls", 0, OMP_HINT), false), true).is_empty() && prompt_ids(&st(&omp_panel("ls", 0, OMP_HINT), true), false).is_empty());
+    assert!(screen_shows_prompt(OMP_WIDE) && !screen_shows_prompt("  ⎋ Working…"));
+    let r = screen_request(OMP_WIDE, "omp").unwrap();
+    assert_eq!((r.title.as_str(), r.command.as_str(), r.tool_name.as_str()), ("Allow tool: bash", "ls -la", "bash"));
+    assert!(screen_request(OMP_WIDE, "claude").is_none());
+}
+
+/// What omp draws partly, or answers differently, is left to the terminal.
+#[test]
+fn omp_panel_refuses_what_a_card_could_answer_wrongly() {
+    // a write whose content omp cut (`Content: fictional …`): another write to the same path draws the same panel
+    assert!(omp_box(OMP_GRANTS).is_none(), "a cut detail");
+    let whole = OMP_GRANTS.replace(" · Content: fictional …", "");
+    let b = omp_box(&whole).expect("grants, whole details");
+    assert_eq!((b.tool.as_str(), b.cursor, b.choices.len()), ("write", Some(3), 5), "{b:?}");
+    assert!(b.command.contains("Path: notes/fixture.txt") && b.command.contains("Reason: target not yet approved"));
+    assert!(omp_box(&whole.replace("☐ Remember", "☑ Remember")).is_none(), "grants kept across sessions");
+    assert!(omp_box(&omp_panel("echo … done", 0, OMP_HINT)).is_none() && omp_box(&omp_panel("[…120ch elided…]", 0, OMP_HINT)).is_none());
+    // keys that are not direct: Ctrl+⏎ is Enter on most terminals, and a key bound to the arrows would move, not answer
+    assert!(omp_box(&omp_panel("ls", 0, &OMP_HINT.replace("Ctrl+⏎/Ctrl+Q approve", "Ctrl+⏎ approve"))).is_none());
+    assert!(omp_box(&omp_panel("ls", 0, &OMP_HINT.replace("Ctrl+⏎/Ctrl+Q approve", "↓ approve"))).is_none());
+    assert!(omp_box(&omp_panel("ls", 0, &OMP_HINT.replace("Ctrl+O details", "Ctrl+O details · ↑/↓ scroll"))).is_none(), "details that scroll");
+    // the cut hint over a call taller than the panel shows
+    let tall = omp_panel("ls", 0, OMP_CUT_HINT).replace("│ Command", &format!("{}│ Command", "│ more │\n".repeat(8)));
+    assert!(omp_box(&tall).is_none());
+}
+
+#[test]
+fn omp_answer_keys() {
+    let agent = || tui_agent("omp", Some("o1"), AgentStatus::Blocked);
+    let gate = |allowed: Allowed| KeyGate::new(Some(agent()), Some(allowed));
+    let id = |s: &str| prompt_ids(&st("omp", true, None, s, None, None), true).first().cloned().unwrap_or_default();
+    let fake = |screens: Vec<&str>| FakeScreen::with_panes(vec![tui_pane(Some(agent()))], screens);
+    let (wide, idle) = (omp_panel("ls", 0, OMP_HINT), "  ⎋ Working…\n ⠸ 0s > Fixture");
+    let p = id(&wide);
+
+    let f = fake(vec![&wide, idle]);
+    assert_eq!(respond_if_open(&f, "w1:p1", &p, true, "omp", true, None, Some(&gate(yes()))), Ok(true));
+    assert_eq!(f.sent(), ["ctrl+q"], "Allow: omp's approve key, whatever row the cursor is on");
+    let f = fake(vec![&omp_panel("ls", 2, OMP_HINT), idle]);
+    assert_eq!(respond_if_open(&f, "w1:p1", &p, true, "omp", true, None, Some(&gate(yes()))), Ok(true));
+    assert_eq!(f.sent(), ["ctrl+q"], "Allow with the cursor on Deny");
+    let f = fake(vec![&wide, idle]);
+    assert_eq!(respond_if_open(&f, "w1:p1", &p, false, "omp", true, None, Some(&gate(yes()))), Ok(true));
+    assert_eq!(f.sent(), ["Escape"], "Deny: omp's deny key");
+
+    // a narrow pane: Deny walks down one row at a time, each step on the panel it was read from, then selects Deny
+    let cut = |at| omp_panel("ls", at, OMP_CUT_HINT);
+    let p = id(&cut(0));
+    let f = fake(vec![&cut(0), &cut(1), &cut(2), idle]);
+    assert_eq!(respond_if_open(&f, "w1:p1", &p, false, "omp", true, None, Some(&gate(yes()))), Ok(true));
+    assert_eq!(f.sent(), ["Down", "Down", "Enter"]);
+    // the cursor never reaches Deny, so Enter never goes (it would pick "for this session")
+    let mut stalled = vec![cut(0)];
+    stalled.extend(std::iter::repeat_n(cut(1), 30));
+    let f = fake(stalled.iter().map(String::as_str).collect());
+    let stuck = respond_if_open(&f, "w1:p1", &p, false, "omp", true, None, Some(&gate(yes())));
+    assert!(matches!(stuck, Err(HerdrError::Timeout(_))) && f.sent() == ["Down", "Down"], "{stuck:?} {:?}", f.sent());
+    // another call on screen: nothing goes
+    let f = fake(vec![&omp_panel("rm x", 0, OMP_HINT)]);
+    assert!(respond_if_open(&f, "w1:p1", &p, true, "omp", true, None, Some(&gate(yes()))) == Ok(false) && f.sent().is_empty());
+    // the level goes after the first Down: no Enter, and the Down is told
+    let f = fake(vec![&cut(0), &cut(1), &cut(2), idle]);
+    let stopped = respond_if_open(&f, "w1:p1", &p, false, "omp", true, None, Some(&gate(budget(2))));
+    assert!(stopped == Err(HerdrError::KeyGateStopSent) && f.sent() == ["Down"], "{stopped:?} {:?}", f.sent());
+}

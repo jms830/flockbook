@@ -83,7 +83,7 @@ pub const PROMPT_MARKER: &str = "Do you want";
 /// The whole prompt shape: a line "Do you want …?" followed within a few lines by the option "1. Yes", and no
 /// question-picker footer ("Type something", "Chat about this"). Grok's and agy's prompts are their own boxes.
 pub fn screen_shows_prompt(screen: &str) -> bool {
-    if grok_box(screen).is_some() || agy_box(screen).is_some() {
+    if grok_box(screen).is_some() || agy_box(screen).is_some() || omp_box(screen).is_some() {
         return true;
     }
     if screen.contains("Chat about this") || screen.contains("Type something") {
@@ -154,6 +154,8 @@ pub fn prompt_ids(s: &PaneState, writes: bool) -> Vec<String> {
             }
             _ => vec![on_screen],
         }
+    } else if s.agent_kind == "omp" {
+        omp_box(&s.screen).filter(|_| writes && s.blocked).map(|b| vec![omp_id(&b)]).unwrap_or_default()
     } else if s.agent_kind == "agy" {
         let Some(b) = agy_box(&s.screen).filter(|_| writes && s.blocked) else { return vec![] };
         let on_screen = agy_id(&b);
@@ -301,6 +303,10 @@ pub fn screen_request(screen: &str, agent: &str) -> Option<PermissionRequest> {
         let b = grok_box(screen)?;
         let tool = if b.command.is_empty() { "" } else { "Bash" };
         return Some(new_permission(&b.title, &b.command, tool, &grok_id(&b), PermState::Pending));
+    }
+    if agent == "omp" {
+        let b = omp_box(screen)?;
+        return Some(new_permission(&b.title, &b.command, &b.tool, &omp_id(&b), PermState::Pending));
     }
     if agent == "agy" {
         let b = agy_box(screen)?;
@@ -519,6 +525,10 @@ pub fn respond_if_open<S: PaneScreen + ?Sized>(
         let Some(on_screen) = prompt_ids(&now, true).last().cloned() else { return Ok(false) };
         return respond_grok(screen, pane_id, &on_screen, allow, gate);
     }
+    if agent_kind == "omp" {
+        let Some(on_screen) = prompt_ids(&now, true).last().cloned() else { return Ok(false) };
+        return respond_omp(screen, pane_id, &on_screen, allow, gate);
+    }
     screen.respond(pane_id, allow)?;
     Ok(true)
 }
@@ -564,6 +574,286 @@ pub fn respond_grok<S: PaneScreen + ?Sized>(
     // hc: the Down went out but the focus never showed on "No, reject": not "nothing sent".
     if moved && screen.backend() == BackendKind::Hc {
         return Err(HerdrError::Timeout("grok: the focus did not reach No, reject".into()));
+    }
+    Ok(false)
+}
+
+// MARK: - omp
+
+// omp's approval panel and the keys that answer it follow Ovis (https://github.com/ovis-sh/ovis, MIT, Copyright (c) 2026
+// devswha: apps/host/dialogs/omp.ts, `parseOmpApprovalPanel`), measured there on omp 18.10.4 to 19.2.1. See
+// THIRD_PARTY_NOTICES.md.
+
+/// omp's tool approval (`ApprovalDialogComponent`, omp 18.10 on), drawn over the composer. 18.10 draws the call and a hint
+/// naming the keys; 18.13 adds a menu of choices (`❯ Approve`, `Approve bash for this session`, `Deny`; with grants,
+/// `Approve Once` and the grants over it). The box is `╭─`…`╯` (`+-` in the ascii preset), the hint its last row.
+///
+/// Allow is omp's own approve key from the hint (`Ctrl+Q`), which omp takes before any other key, wherever the cursor is.
+/// Deny is its deny key (`Esc`); with the hint cut by a narrow pane, the menu's Deny row is walked to with the arrow
+/// keys and selected. No other choice is ever picked: "for this session" and grants change what omp remembers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OmpBox {
+    /// "Allow tool: bash", without the countdown omp adds to the title.
+    pub title: String,
+    pub tool: String,
+    /// A shell command whole; for another tool the call's rows.
+    pub command: String,
+    /// The call's rows above the choices.
+    pub details: Vec<String>,
+    pub choices: Vec<String>,
+    pub cursor: Option<usize>,
+    approve_key: String,
+    deny_key: Option<String>,
+    select_key: Option<String>,
+}
+
+struct OmpChoice {
+    label: String,
+    cursor: bool,
+    toggle: bool,
+}
+
+/// A key of omp's hint as herdr's key name ("Ctrl+Q" -> "ctrl+q"); None for one that cannot be sent as drawn.
+fn omp_hint_key(drawn: &str) -> Option<String> {
+    let mut rest = drawn;
+    let mut keys: Vec<&str> = vec![];
+    'strip: loop {
+        for (prefixes, name) in [
+            (&["Ctrl+", "⌃", "\u{f0634}"][..], "ctrl"),
+            (&["Alt+", "Option+", "⌥", "\u{f0635}"][..], "alt"),
+            (&["Shift+", "⇧", "\u{f0636}"][..], "shift"),
+        ] {
+            if let Some(r) = prefixes.iter().find_map(|p| rest.strip_prefix(p)) {
+                keys.push(name);
+                rest = r.strip_prefix(' ').unwrap_or(r);
+                continue 'strip;
+            }
+        }
+        break;
+    }
+    let letter = rest.to_ascii_lowercase();
+    keys.push(match rest {
+        "⏎" | "Enter" | "\u{f0311}" => "enter",
+        "⎋" | "Esc" | "\u{f12b7}" => "esc",
+        "⇥" | "Tab" | "\u{f0312}" => "tab",
+        "␣" | "Space" | "\u{f1050}" => "space",
+        "↑" | "Up" => "up",
+        "↓" | "Down" => "down",
+        r if r.len() == 1 && r.as_bytes()[0].is_ascii_alphanumeric() => &letter,
+        _ => return None,
+    });
+    Some(keys.join("+"))
+}
+
+/// Keys that arrive the same on every terminal. Without extended key reporting Ctrl+J and Ctrl+M reach omp as LF and CR,
+/// Ctrl+H and Ctrl+I as Backspace and Tab, and Ctrl+Enter as Enter (which on the menu selects the row).
+fn omp_direct(key: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    re(&RE, r"^(?:esc|ctrl\+[a-gkln-z])$").is_match(key)
+}
+
+/// herdr's spelling of the keys this sends.
+fn omp_named(key: &str) -> String {
+    match key {
+        "esc" => DENY.into(),
+        "enter" => "Enter".into(),
+        "space" => "Space".into(),
+        k => k.into(),
+    }
+}
+
+/// 18.13's choices, the last rows over the hint, read up from Deny: Approve, or the row that approves for the session
+/// and Approve over it; with grants, `Approve Once`, the grants over it, and on top the toggle that keeps them across
+/// sessions. Also the index of the menu's first row (the rows above it are the call's details).
+fn omp_choices(rows: &[String]) -> Option<(Vec<OmpChoice>, usize)> {
+    static CHOICE: OnceLock<Regex> = OnceLock::new();
+    static REMEMBER: OnceLock<Regex> = OnceLock::new();
+    let choice = re(&CHOICE, r"^(?:([❯\u{f054}>])|  )\s?(\S.*)$");
+    let remember = re(&REMEMBER, r"^(?:[☐☑\u{f096}\u{f14a}]|\[[ x]\]) Remember across sessions$");
+    let mut choices: Vec<OmpChoice> = vec![];
+    let mut once = false;
+    for index in (0..rows.len()).rev() {
+        if choices.len() >= 16 {
+            break;
+        }
+        let m = choice.captures(&rows[index])?;
+        let c = OmpChoice { label: m[2].to_string(), cursor: m.get(1).is_some(), toggle: remember.is_match(&m[2]) };
+        choices.insert(0, c);
+        if choices.len() == 1 && choices[0].label != "Deny" {
+            return None;
+        }
+        if choices.len() > 1 && choices.len() <= 3 && choices[0].label == "Approve Once" {
+            once = true;
+        }
+        let done = if once { choices[0].toggle } else { choices.len() > 1 && choices.len() <= 3 && choices[0].label == "Approve" };
+        if !done {
+            continue;
+        }
+        return (choices.iter().filter(|c| c.cursor).count() == 1).then_some((choices, index));
+    }
+    None
+}
+
+/// The panel on screen. Only what omp draws whole is read: a detail omp cut at the panel's edge or past its length
+/// (`[…120ch elided…]`, `… +2 lines in the tool call`, a row ending ` …`, ast_edit's `+N more ops`) could be drawn the same
+/// for another call, so a card for it could answer that call; details taller than the panel scroll. Those, a narrow pane's
+/// cut hint over many rows, keys bound to the arrows or Enter, and the toggle that remembers grants ticked are left to the
+/// terminal. Not read here: whether the composer under the panel holds a draft (Ovis checks it against every composer shape).
+pub fn omp_box(screen: &str) -> Option<OmpBox> {
+    static TOP: OnceLock<Regex> = OnceLock::new();
+    static ROW: OnceLock<Regex> = OnceLock::new();
+    static RULE: OnceLock<Regex> = OnceLock::new();
+    static BOTTOM: OnceLock<Regex> = OnceLock::new();
+    static FULL: OnceLock<Regex> = OnceLock::new();
+    static CLIPPED: OnceLock<Regex> = OnceLock::new();
+    static CUT: OnceLock<Regex> = OnceLock::new();
+    static REMEMBERED: OnceLock<Regex> = OnceLock::new();
+    static SELECT: OnceLock<Regex> = OnceLock::new();
+    let top_re = re(&TOP, r"^(?:╭─|\+-) (Allow tool: .*?\S)(?: \(\d+s\))? (?:─+╮|-+\+)$");
+    let row_re = re(&ROW, r"^[│|] ?(.*?)\s*[│|]$");
+    let ls: Vec<&str> = screen.split('\n').map(trim_ws).collect();
+    let top = ls.iter().rposition(|l| top_re.is_match(l))?;
+    let title = top_re.captures(ls[top])?[1].to_string();
+    let mut at = top + 1;
+    let mut rows: Vec<String> = vec![];
+    while let Some(c) = row_re.captures(ls.get(at)?) {
+        rows.push(c[1].to_string());
+        at += 1;
+    }
+    if !re(&RULE, r"^(?:├─+┤|\+-+\+)$").is_match(ls.get(at)?) {
+        return None;
+    }
+    let hint = row_re.captures(ls.get(at + 1)?)?[1].to_string();
+    if !re(&BOTTOM, r"^(?:╰─+╯|\+-+\+)$").is_match(ls.get(at + 2)?) {
+        return None;
+    }
+    // Under the box: omp's status line, its status bar and the composer, never more output.
+    if ls[at + 3..].iter().filter(|l| !l.is_empty()).count() > 4 {
+        return None;
+    }
+    // A key may hold a space: the Nerd Font preset joins a modifier icon to its key with one.
+    let full = re(
+        &FULL,
+        r"^(?:(\S+) choose · (\S.*?) select · )?(\S.*?) approve · (\S.*?) deny(?: · \S.*? (?:details|less))?( · \S.*? scroll)?( · type to deny and steer)?$",
+    )
+    .captures(&hint);
+    let clipped = if full.is_none() { re(&CLIPPED, r"^(\S+) choose · (\S.*?) select · (\S.*?) approve · .*…$").captures(&hint) } else { None };
+    // Details that scroll show part of the call.
+    if full.as_ref().is_some_and(|c| c.get(5).is_some()) {
+        return None;
+    }
+    let caps = full.as_ref().or(clipped.as_ref())?;
+    let approve_keys: Vec<String> = caps[3].split('/').map(omp_hint_key).collect::<Option<_>>()?;
+    // With the hint cut, the deny key is not shown: Deny is answered by moving to it.
+    let deny_key = match &full {
+        Some(c) => Some(omp_hint_key(&c[4])?),
+        None => None,
+    };
+    if deny_key.as_ref().is_some_and(|d| approve_keys.contains(d)) {
+        return None;
+    }
+    let approve_key = approve_keys.iter().find(|k| *k != "esc" && omp_direct(k))?.clone();
+    let deny_key = deny_key.filter(|k| omp_direct(k));
+    let cut = re(&CUT, r"…|\bin the tool call$|(?:^|· )\+\d+ more ops?(?: ·|$)");
+    let (details, choices, cursor, select_key) = match caps.get(1) {
+        // 18.10 has no rows to move to: both answers need a key that arrives as drawn
+        None => {
+            if rows.is_empty() || deny_key.is_none() || rows.iter().any(|r| cut.is_match(r)) {
+                return None;
+            }
+            (rows, vec![], None, None)
+        }
+        Some(choose) => {
+            let select = omp_hint_key(&caps[2])?;
+            if !matches!(choose.as_str(), "↑/↓" | "Up/Down") || !re(&SELECT, r"^(?:enter|space|ctrl\+[a-gkln-z])$").is_match(&select) {
+                return None;
+            }
+            // omp takes the approve and deny keys before moving or selecting: bound to one of those, a move would answer.
+            let moves = ["up", "down", select.as_str()];
+            if approve_keys.iter().chain(deny_key.iter()).any(|k| moves.contains(&k.as_str())) {
+                return None;
+            }
+            let (menu, first) = omp_choices(&rows)?;
+            // A grant taken while the toggle is ticked outlives the session.
+            if menu.iter().any(|c| c.toggle && re(&REMEMBERED, r"^(?:[☑\u{f14a}]|\[x\]) ").is_match(&c.label)) {
+                return None;
+            }
+            // omp scrolls its details past 8 rows; a cut hint is the only sign of a narrow pane.
+            if (clipped.is_some() && first >= 8) || rows[..first].iter().any(|r| cut.is_match(r)) {
+                return None;
+            }
+            let cursor = menu.iter().position(|c| c.cursor);
+            (rows[..first].to_vec(), menu.into_iter().map(|c| c.label).collect(), cursor, Some(select))
+        }
+    };
+    let tool = title.strip_prefix("Allow tool: ").unwrap_or(&title).to_string();
+    // The shell command: its `Command: ` row and every row under it (a long one wraps, a multi-line one keeps its lines).
+    let command = match details.iter().position(|r| r.starts_with("Command: ")).filter(|_| tool == "bash") {
+        Some(i) => std::iter::once(&details[i]["Command: ".len()..]).chain(details[i + 1..].iter().map(String::as_str)).collect::<Vec<_>>().join("\n"),
+        None => details.join("\n"),
+    };
+    Some(OmpBox { title, tool, command, details, choices, cursor, approve_key, deny_key, select_key })
+}
+
+/// The panel's id: its call and choices, not the cursor or the countdown.
+pub fn omp_id(b: &OmpBox) -> String {
+    hash_id(&format!("tool:omp\n{}\n{}\n{}", b.title, b.details.join("\n"), b.choices.join("\n")))
+}
+
+/// The next key for Allow or Deny on omp's panel, or None: send nothing.
+pub fn omp_key(b: &OmpBox, allow: bool) -> Option<String> {
+    if allow {
+        return Some(omp_named(&b.approve_key));
+    }
+    if let Some(k) = &b.deny_key {
+        return Some(omp_named(k));
+    }
+    let (cursor, select) = (b.cursor?, b.select_key.as_deref()?);
+    let deny = b.choices.len().checked_sub(1)?;
+    Some(match cursor.cmp(&deny) {
+        std::cmp::Ordering::Equal => omp_named(select),
+        std::cmp::Ordering::Less => "Down".into(),
+        std::cmp::Ordering::Greater => "Up".into(),
+    })
+}
+
+/// omp's panel: each key only while that same panel is on screen, read right before the key. Allow and Deny are one key
+/// each unless the hint is cut: Deny then walks down to the Deny row and selects it. `Ok(false)`: no answer was given.
+pub fn respond_omp<S: PaneScreen + ?Sized>(
+    screen: &S,
+    pane_id: &str,
+    panel: &str,
+    allow: bool,
+    gate: Option<&KeyGate>,
+) -> Result<bool, HerdrError> {
+    let (mut moved, mut from) = (false, None);
+    // hc may hold a key for its typing-quiet rule (about 3 s): wait longer there for the cursor to move.
+    let tries = if screen.backend() == BackendKind::Hc { 60 } else { 20 };
+    for _ in 0..tries {
+        let text = screen.visible_text(pane_id)?;
+        let Some(b) = omp_box(&text) else { return Ok(false) };
+        if omp_id(&b) != panel {
+            return Ok(false);
+        }
+        let Some(key) = omp_key(&b, allow) else { return Ok(false) };
+        let step = key == "Down" || key == "Up";
+        if moved && step && b.cursor == from {
+            screen.pause(150); // the move not drawn yet
+            continue;
+        }
+        let still = |s: &str| omp_box(s).is_some_and(|b| omp_id(&b) == panel && omp_key(&b, allow).as_deref() == Some(key.as_str()));
+        if !passes(screen, gate, pane_id, Some(&still), None) {
+            return if moved { Err(HerdrError::KeyGateStopSent) } else { Ok(false) };
+        }
+        screen.send_named_keys(&[key], pane_id)?;
+        if !step {
+            return Ok(true);
+        }
+        (moved, from) = (true, b.cursor);
+        screen.pause(150);
+    }
+    if moved && screen.backend() == BackendKind::Hc {
+        return Err(HerdrError::Timeout("omp: the cursor did not reach Deny".into()));
     }
     Ok(false)
 }
