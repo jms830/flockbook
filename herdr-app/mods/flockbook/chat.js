@@ -92,6 +92,8 @@ function noteInputHeight(size) {
   if (h > 0 && shared(KEY_INPUT_H) !== h) setShared(KEY_INPUT_H, h);
 }
 
+const MEASURE_MS = 24;
+
 export class ChatView {
   // `alone`: the Flockbook Chat mod on its own, in a tab of its own (packages/flockbook-chat): { onScreen() } says
   // whether that tab is shown. No top bar then.
@@ -102,6 +104,7 @@ export class ChatView {
     this.address = null;         // the agent shown
     this.copied = null;          // "install" or "details": the problem screen's button that says Copied
     this.width = 0;              // the pane's width, from on_size_change
+    this.drawn = 0;              // the width the rows are drawn for (measure)
     this.follow = true;          // keep the newest row on screen
     this.open = new Set();       // tool rows that show their calls
     this.heights = new WeakMap(); // row → { w, open, k, zoom, h }
@@ -404,24 +407,50 @@ export class ChatView {
   }
 
   // The same with the Resources window open or closed (resources.js readingLayout).
-  colWidth() { return readingLayout(this.width).width; }
+  colWidth() { return readingLayout(this.drawn).width; }
   // The space left and right of the reading column (list rows, the find bar).
-  columnPad() { return Math.max(GUTTER, Math.floor((this.width - readingLayout(this.width).width) / 2)); }
+  columnPad() { return Math.max(GUTTER, Math.floor((this.drawn - readingLayout(this.drawn).width) / 2)); }
 
-  height(row) {
-    const w = this.colWidth(), open = this.open.has(row.id), k = textScale(), zoom = appZoom();
-    const c = this.heights.get(row);
+  height(row, w = this.colWidth(), heights = this.heights) {
+    const open = this.open.has(row.id), k = textScale(), zoom = appZoom();
+    const c = heights.get(row);
     if (c && c.w === w && c.open === open && c.k === k && c.zoom === zoom) return c.h;
     const h = rowHeight(row, w, open, k, zoom);
-    this.heights.set(row, { w, open, k, zoom, h });
+    heights.set(row, { w, open, k, zoom, h });
     return h;
+  }
+
+  // Measures the rows for the list, newest first, for MEASURE_MS a draw: Herdr stops a draw that takes too long and says
+  // so over the chat, and a long chat's first draw, or a new width, measures every row. A new width is drawn once all its
+  // heights are known, the old one until then. False: a new chat, not measured yet.
+  measure(f, cx) {
+    const until = now() + MEASURE_MS, rows = f.rows;
+    const later = () => { cx.timer.after(1, (cx) => cx.notify()); };
+    if (this.width !== this.drawn) {
+      if (f.measured) {
+        if (this.next?.width !== this.width) this.next = { width: this.width, heights: new WeakMap() };
+        const w = readingLayout(this.next.width).width;
+        let i = rows.length;
+        while (i-- && now() < until) this.height(rows[i], w, this.next.heights);
+        if (i >= 0) { later(); return true; }
+        this.heights = this.next.heights;
+      }
+      this.drawn = this.width; this.next = null;
+      if (this.follow) this.toNewest();
+    }
+    if (f.measured) return true;
+    let i = rows.length;
+    while (i-- && now() < until) this.height(rows[i]);
+    if (i >= 0) { later(); return false; }
+    return f.measured = true;
   }
 
   // A row's content, without the list's fixed height. No handlers: list rows cannot have any.
   // `vid`: the views' id (the second part of a split row draws the row again, under another id).
   body(row, t, vid = row.id) {
     // Links only on the agent's replies (the helper sends them for no other row).
-    const md = (text, w = this.colWidth()) => markdownView(vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
+    // A bubble is as wide as its text, which keeps its first layout as long as it has the same id: a new width, a new id.
+    const md = (text, w = this.colWidth()) => markdownView(row.k === "user" ? `${vid}-${w}` : vid, text || "", t, w, textScale(), row.k === "assistant" ? row.links : null, this.findBar.marks(row.id));
     switch (row.k) {
       case "user":
         if (row.from != null) return this.agentNote(row, t, md);
@@ -516,7 +545,7 @@ export class ChatView {
 
   // The picture at a press in a row's box (x, y in px against it, zoom taken off): { i } or { more: true }, or null.
   pictureAt(row, x, y) {
-    const pad = Math.max(GUTTER, Math.floor((this.width - this.colWidth()) / 2));
+    const pad = Math.max(GUTTER, Math.floor((this.drawn - this.colWidth()) / 2));
     const b = pictureBox(row, this.colWidth(), this.open.has(row.id), textScale(), appZoom());
     return b ? stripHit(b.layout, x - pad - b.x, y - b.y) : null;
   }
@@ -730,7 +759,7 @@ export class ChatView {
     else if (!f.loaded) main = this.loading(t);
     else if (!f.rows.length) main = f.path ? this.center(t, "No messages yet", "Write the first one below.")
       : this.center(t, "No conversation yet", "Flockbook has not found this agent's log. A new agent writes one after its first message.");
-    else main = this.list(t, f);
+    else main = this.measure(f, cx) ? this.list(t, f) : this.loading(t);
     const stop = (_e, cx) => cx.stop_propagation();
     return watchEdge(v_flex().id("root").relative().size_full().min_w(0).bg(t.background))
       .on_size_change((size, cx) => { noteWindowHeight(size, BAR_H); if (Math.abs(size.width - this.width) >= 1) { this.width = size.width; cx.notify(); } })

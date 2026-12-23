@@ -4,7 +4,7 @@
 //     { "id": "main", ... the layout's { "tab": "active" } block, with the id its layout options name } ] }
 // The agent stays in its terminal either way: only what is drawn changes. Herdr has one stack for all tabs, so the
 // panel (packages/flockbook-chat) selects the shown tab's own choice each time the tab changes.
-import { layout, run, shared, setShared } from "herdr";
+import { layout, panes, run, shared, setShared } from "herdr";
 
 export const STACK = "chat-view", CHAT = "chat-view-chat";
 // The ids of the tabs shown as a chat, oldest first. Any other tab shows its terminals.
@@ -36,4 +36,70 @@ export function rememberView(tab, chat) {
 export function chooseChatView(tab, chat) {
   rememberView(tab, chat);
   if (tab) showChatView(chat);
+}
+
+// A split tab shows the chat in one pane instead: a pane of its own in the place of the agent's terminal, which stays
+// under it folded to a sliver. The terminal keeps its pane, so Herdr still lists its agent, alerts you and recovers it
+// (terminal.park would end all three). Folding is by height only: the terminal's lines keep their width.
+const MOD = "flockbook-chat";
+// Terminal address → the id of its chat pane.
+export const KEY_PAIRS = "flockbook.chatview.panes";
+const OPEN_SHARE = 0.55;   // of the chat's height, for a terminal that needs you
+const CALM_MS = 800;       // answered this long before the terminal folds again
+const FAR = 10_000;        // px: Herdr stops the border at the pane's smallest height
+
+export const isSplit = (tab) => Boolean(tab) && panes().filter((p) => p.tab === tab.id).length > 1;
+const pairs = () => shared(KEY_PAIRS) ?? {};
+const paneOf = (terminal) => panes().find((p) => p.terminal === terminal) ?? null;
+export function chatPane(terminal) {
+  const id = pairs()[terminal];
+  return id ? panes().find((p) => p.pane === id && p.mod === MOD) ?? null : null;
+}
+export const chatPaneAgent = (pane) => Object.keys(pairs()).find((t) => pairs()[t] === pane) ?? null;
+
+export function openChatPane(terminal) {
+  const its = paneOf(terminal);
+  if (its && !chatPane(terminal)) run("pane.split", { direction: "down", pane: its.pane, mod: MOD, props: { view: "chat", agent: terminal, pair: true } });
+}
+export function closeChatPane(terminal) {
+  const chat = chatPane(terminal);
+  if (!chat) return;
+  run("pane.focus", { terminal });
+  run("pane.close", { pane: chat.pane });
+}
+
+// Run by the chat pane itself, a step at a time: Herdr answers each command with the next panes().
+export class PairedPane {
+  constructor(terminal) { this.terminal = terminal; this.state = "new"; }
+
+  get placed() { return this.state === "folded" || this.state === "open"; }
+
+  step(blocked, height) {
+    const its = paneOf(this.terminal);
+    // Already paired: Herdr started again. Not known before panes() is filled.
+    if (this.state === "new" && chatPane(this.terminal)) this.state = "folded";
+    if (this.state === "new") {
+      const taken = Object.values(pairs());
+      const me = its && panes().find((p) => p.mod === MOD && p.tab === its.tab && !taken.includes(p.pane));
+      if (!me) return;
+      const live = Object.entries(pairs()).filter(([, id]) => panes().some((p) => p.pane === id));
+      setShared(KEY_PAIRS, { ...Object.fromEntries(live), [this.terminal]: me.pane });
+      run("pane.swap", { pane: its.pane, target: me.pane });
+      this.state = "swapped";
+      return;
+    }
+    const me = chatPane(this.terminal);
+    if (!me || !its || me.tab !== its.tab) return;
+    if (this.state === "swapped") { this.fold(me); return; }
+    // A question or an approval is on the terminal's screen, which a sliver has no room for.
+    if (blocked) {
+      this.calm = null;
+      if (this.state === "folded" && height > 0) { run("pane.resize", { pane: me.pane, direction: "up", px: Math.round(height * OPEN_SHARE) }); this.state = "open"; }
+    } else if (this.state === "open") {
+      this.calm ??= Date.now();
+      if (Date.now() - this.calm >= CALM_MS) this.fold(me);
+    }
+  }
+
+  fold(me) { run("pane.resize", { pane: me.pane, direction: "down", px: FAR }); this.state = "folded"; this.calm = null; }
 }

@@ -5,7 +5,8 @@
 //  - A layout with the "chat-view" stack (chatview.js): props.view "panel" is the chat in the place of the tab's
 //    terminals, for the shown tab's agent, with a Chat | Terminal switch in its header. The palette's "Flockbook: Chat"
 //    (mod.open, also from a key or a button of the layout) switches the shown tab. A mod's own command would not do:
-//    Herdr gives those to a copy on screen only, and the chat is not while the terminals are.
+//    Herdr gives those to a copy on screen only, and the chat is not while the terminals are. In a split tab the chat
+//    takes only its agent's pane (chatview.js PairedPane).
 //  - Any other layout: a tab beside the agent's terminal. The palette's "Flockbook: Chat" (mod.open) opens this mod as
 //    a tiny popup; that copy opens a chat tab for the agent of the tab you are on (that agent's chat tab when there is
 //    one; with no agent there, a tab to pick one) and closes itself. The tab is this mod again with props.view "chat".
@@ -16,7 +17,7 @@ import { ChatView } from "./chat.js";
 import { MenuView } from "./menu.js";
 import { ViewerView } from "./viewer.js";
 import { agentName, currentAgent, KEY_AGENT, tabAgents } from "./state.js";
-import { chatShown, chatStack, chooseChatView, prefersChat, rememberView, showChatView } from "./chatview.js";
+import { chatPane, chatPaneAgent, chatShown, chatStack, chooseChatView, closeChatPane, isSplit, openChatPane, PairedPane, prefersChat, rememberView, showChatView } from "./chatview.js";
 import { fill, statusMark } from "./ui.js";
 import { loadConfig } from "./config.js";
 
@@ -53,7 +54,12 @@ export function openChat() {
   const space = activeSpace(), here = activeTab();
   // Only remembered here. Loading this launcher makes Herdr drop the other copies' waiting calls, and the panel does not run
   // until it was on screen once: the launcher shows the view a moment later (init), or the panel when it runs (follow).
-  if (chatStack() && hasAgent(here)) { rememberView(here, !prefersChat(here)); return true; }
+  if (chatStack() && isSplit(here)) {
+    const f = focused();
+    const agent = chatPaneAgent(f?.pane) ?? agentHere()?.address;
+    return agent ? () => (chatPane(agent) ? closeChatPane(agent) : openChatPane(agent)) : undefined;
+  }
+  if (chatStack() && hasAgent(here)) { rememberView(here, !prefersChat(here)); return () => showChatView(prefersChat(activeTab())); }
   if (here && chatTabs(space).some((t) => t.id === here.id)) return;
   const a = agentHere();
   const name = tabName(a);
@@ -76,7 +82,15 @@ export default class FlockbookChat extends View {
     if (p.view === "viewer") { this.view = new ViewerView(cx); return; }
     if (p.view === "chat") {
       cx?.spawn?.(async (cx) => { await loadConfig(); cx.notify?.(); });
-      this.view = new ChatView(cx, { onScreen });
+      const view = (cx) => { this.view = new ChatView(cx, { onScreen }); };
+      if (!p.pair) { view(cx); return; }
+      // Reads only once it is in its place: a launcher that opened it closes meanwhile, and Herdr drops a read then.
+      this.pair = new PairedPane(p.agent);
+      cx?.timer?.every?.(FOLLOW_MS, (cx) => {
+        this.pair.step(agents().find((a) => a.address === p.agent)?.status === "blocked", this.height ?? 0);
+        if (this.view || !this.pair.placed) return;
+        view(cx); this.view.takeKeys(); cx.notify();
+      });
       return;
     }
     if (p.view === "panel") {
@@ -89,8 +103,9 @@ export default class FlockbookChat extends View {
     this.view = null;
     // The launcher: only when Herdr opened it as an overlay (not when `herdr-app check` builds it once).
     if (p.overlay != null) {
-      if (openChat() && cx?.timer) {
-        cx.timer.after(SETTLE_MS, () => { showChatView(prefersChat(activeTab())); closeOverlay(p.overlay); });
+      const show = openChat();
+      if (show && cx?.timer) {
+        cx.timer.after(SETTLE_MS, () => { show(); closeOverlay(p.overlay); });
         return;
       }
       closeOverlay(p.overlay);
@@ -99,7 +114,10 @@ export default class FlockbookChat extends View {
 
   // The stack is one for all tabs: a tab you go to gets the view it was left in, and one with no agent its terminals.
   follow(cx) {
-    const tab = activeTab(), chat = hasAgent(tab) && prefersChat(tab);
+    const tab = activeTab();
+    // Split while it showed the chat: the chat moves to its agent's pane, and the new pane is seen.
+    if (prefersChat(tab) && isSplit(tab)) { const a = agentHere(); rememberView(tab, false); if (a) openChatPane(a.address); }
+    const chat = hasAgent(tab) && prefersChat(tab);
     // The same tab, now with the other view: a launcher chose it. Another tab: at once.
     if (tab && tab.id === this.tab && chat !== this.chat) {
       this.chose ??= Date.now();
@@ -140,7 +158,8 @@ export default class FlockbookChat extends View {
   async close(cx) { await this.view?.close?.(cx); }
 
   render(cx) {
-    if (!this.view) return div();
+    if (!this.view) return this.pair ? div().size_full().bg(theme().background) : div();
+    if (this.pair) return div().size_full().on_size_change((s) => { this.height = s?.height ?? 0; }).child(this.view.render(cx));
     if (!this.panel) return this.view.render(cx);
     const t = theme();
     return v_flex().size_full().bg(t.background).child(this.header(t)).child(div().flex_1().min_h(0).w_full().child(this.view.render(cx)));

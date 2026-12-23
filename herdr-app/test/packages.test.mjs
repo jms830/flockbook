@@ -238,6 +238,58 @@ test("Flockbook Chat in a layout: each tab keeps its view, a tab with no agent s
   assert.equal(shortFolder("/home/me/ark/hq"), "~/ark/hq");
 });
 
+// Two agents side by side, and Herdr's part of pane.split, pane.swap and pane.close.
+const splitTab = () => {
+  fake.layout = chatStack("main");
+  fake.agents = [agent("a1", "idle", { tab: "tb1" }), agent("a2", "idle", { tab: "tb1" })];
+  fake.spaces = [space("sp1", { tabs: [{ id: "tb1", name: "tb1", active: true }] })];
+  fake.panes = [{ pane: "p1", tab: "tb1", terminal: "a1" }, { pane: "p2", tab: "tb1", terminal: "a2" }];
+  fake.focused = { pane: "p1", terminal: "a1", agent: "a1" };
+};
+const ran = (name) => log.run.filter(([n]) => n === name).map(([, a]) => a);
+const key = (Main) => { const cx = fakeCx(); fake.props = { overlay: "launcher" }; new Main().init({}, cx); cx.timers.filter((t) => t.once).forEach((t) => t.f(cx)); };
+
+test("Flockbook Chat in a split tab: the chat takes its agent's pane only, and the key brings the terminal back", async () => {
+  const { default: Main } = await import(`${CHAT}main.js`);
+  const { PairedPane, chatPane } = await import(`${CHAT}chatview.js`);
+  splitTab(); key(Main);
+  assert.deepEqual(ran("pane.split"), [{ direction: "down", pane: "p1", mod: "flockbook-chat", props: { view: "chat", agent: "a1", pair: true } }]);
+  assert.equal(ran("layout.select").length, 0, "the other pane stays on screen");
+  fake.panes.push({ pane: "c1", tab: "tb1", terminal: null, mod: "flockbook-chat" });
+  const pair = new PairedPane("a1");
+  pair.step(false, 0); assert.deepEqual(ran("pane.swap"), [{ pane: "p1", target: "c1" }]);
+  pair.step(false, 0); assert.equal(ran("pane.resize").at(-1).direction, "down", "the terminal folds");
+  assert.equal(chatPane("a1").pane, "c1");
+  fake.focused = { pane: "c1", terminal: null, agent: null }; key(Main);
+  assert.deepEqual(ran("pane.close"), [{ pane: "c1" }]);
+});
+
+test("Flockbook Chat in a split tab: a terminal that needs you opens under its chat, and folds once answered", async (t) => {
+  const { PairedPane } = await import(`${CHAT}chatview.js`);
+  const real = Date.now; let ahead = 0; Date.now = () => real() + ahead; t.after(() => { Date.now = real; });
+  splitTab(); fake.panes.push({ pane: "c1", tab: "tb1", terminal: null, mod: "flockbook-chat" });
+  const pair = new PairedPane("a1"), directions = () => ran("pane.resize").map((r) => r.direction);
+  pair.step(false, 700); pair.step(false, 700);
+  pair.step(true, 700); pair.step(true, 300);
+  assert.deepEqual(directions(), ["down", "up"], "opened once");
+  pair.step(false, 300); pair.step(true, 300); pair.step(false, 300);
+  assert.equal(directions().length, 2, "the next question comes at once: it stays open");
+  ahead += 900; pair.step(false, 300);
+  assert.deepEqual(directions(), ["down", "up", "down"]);
+});
+
+test("Flockbook Chat in a split tab: after a restart each chat keeps its own agent", async () => {
+  const { PairedPane, chatPane, KEY_PAIRS } = await import(`${CHAT}chatview.js`);
+  splitTab(); const all = [...fake.panes, { pane: "c1", tab: "tb1", mod: "flockbook-chat" }, { pane: "c2", tab: "tb1", mod: "flockbook-chat" }];
+  fake.shared[KEY_PAIRS] = { a1: "c1", a2: "c2" };
+  fake.panes = [];   // Herdr fills this after the chats are made
+  const two = new PairedPane("a2"), one = new PairedPane("a1");
+  two.step(false, 0); one.step(false, 0);
+  fake.panes = all; two.step(false, 0); one.step(false, 0);
+  assert.deepEqual([chatPane("a1").pane, chatPane("a2").pane], ["c1", "c2"]);
+  assert.equal(ran("pane.swap").length, 0);
+});
+
 test("Flockbook Chat: the tab reads its own agent (not the shown tab's), with no top bar", async () => {
   const jl = (...l) => ({ code: 0, stdout: l.map((x) => JSON.stringify(x)).join("\n") + "\n", stderr: "" });
   fake.exec = (_c, args) => args[0] === "feed"
